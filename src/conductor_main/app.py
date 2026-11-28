@@ -50,6 +50,11 @@ DEFAULT_TEMPERATURE = 0.1
 CONDUCTOR_APP_DIRNAME = "main"
 HISTORY_PROMPT_MAX_CHARS = 120
 DELETE_CONFIRMATION_PROMPT = "Confirm deletion of the selected generation."
+# Tailscale assigns tailnet addresses from this range, so a bind here is
+# reachable only by tailnet peers. Other network binds require a login.
+TAILSCALE_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+PASSWORD_ENV_VAR = "CONDUCTOR_MAIN_PASSWORD"
+LOGIN_USERNAME = "conductor"
 # 0 sends no num_ctx, so Ollama's own default applies.
 OLLAMA_CONTEXT_SIZE_CHOICES = [("Ollama default", 0)] + [
     (f"{size:,}", size) for size in (1024, 4096, 16384, 65536, 262144)
@@ -1328,7 +1333,7 @@ def create_demo(playback_status=None):
 
     playback_available, _playback_error = playback_status
 
-    with gr.Blocks() as demo:
+    with gr.Blocks(analytics_enabled=False) as demo:
         # State for sidebar visibility
         sidebar_visible = gr.State(value=False)
         current_generation_id = gr.State(value=None)
@@ -1802,6 +1807,23 @@ def create_demo(playback_status=None):
     return demo
 
 
+def classify_host(host):
+    """Return "loopback", "tailscale", or "network" for a bind address.
+
+    Hostnames other than localhost cannot be classified from the name, so they
+    count as "network".
+    """
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return "loopback" if host.lower() == "localhost" else "network"
+    if address.is_loopback:
+        return "loopback"
+    if address in TAILSCALE_NETWORK:
+        return "tailscale"
+    return "network"
+
+
 def main(argv=None):
     """Run the Gradio app."""
     parser = argparse.ArgumentParser(description="Run the Conductor Main UI.")
@@ -1812,17 +1834,29 @@ def main(argv=None):
     parser.add_argument(
         "--allow-network",
         action="store_true",
-        help="Allow binding to a network address (the UI has no authentication)",
+        help=(
+            "Allow binding to a network address. Tailscale addresses run without "
+            f"a login; any other network address requires {PASSWORD_ENV_VAR}"
+        ),
+    )
+    parser.add_argument(
+        "--monitoring",
+        action="store_true",
+        help="Enable Gradio's traffic monitoring dashboard (URL printed at startup)",
     )
     args = parser.parse_args(argv)
     if args.port is not None and not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
-    try:
-        is_loopback = ipaddress.ip_address(args.host).is_loopback
-    except ValueError:
-        is_loopback = args.host.lower() == "localhost"
-    if not is_loopback and not args.allow_network:
+    access = classify_host(args.host)
+    if access != "loopback" and not args.allow_network:
         parser.error("binding to a network address requires --allow-network")
+    password = os.environ.get(PASSWORD_ENV_VAR) or None
+    if access == "network" and not password:
+        parser.error(
+            f"binding to {args.host} requires {PASSWORD_ENV_VAR}; only loopback and "
+            f"Tailscale ({TAILSCALE_NETWORK}) addresses run without a login"
+        )
+    auth = (LOGIN_USERNAME, password) if access != "loopback" and password else None
 
     # Surface conductor_core (and app) log records on the console. Core only
     # emits records; configuring handlers is the application's responsibility.
@@ -1837,11 +1871,31 @@ def main(argv=None):
     if not playback_available:
         print(f"Warning: {get_playback_status_message(default_soundfont)}")
 
+    if auth:
+        print(
+            f"Login required (username '{LOGIN_USERNAME}'). Traffic is plain HTTP "
+            "and unencrypted on the network."
+        )
+    elif access == "tailscale":
+        print(
+            "Network access via Tailscale with no login: anyone on your tailnet "
+            "can use this app and your API keys."
+        )
+
+    # Serve generations from disk instead of copying them into Gradio's cache,
+    # so a deleted generation's URLs stop working. Core names every audio
+    # render uniquely, so a re-render never reuses a served URL.
+    artifact_root = str(Path(HISTORY_STORE.artifact_root).resolve())
+    gr.set_static_paths([artifact_root])
     demo = create_demo(playback_status=playback_status)
     demo.launch(
         server_name=args.host,
         server_port=args.port,
-        allowed_paths=[str(Path(HISTORY_STORE.artifact_root).resolve())],
+        allowed_paths=[artifact_root],
+        blocked_paths=[gr.utils.get_upload_folder()],
+        share=False,
+        auth=auth,
+        enable_monitoring=args.monitoring,
         css=APP_CSS,
     )
 

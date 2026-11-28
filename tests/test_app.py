@@ -2503,27 +2503,17 @@ def test_model_sync_callbacks_only_run_for_user_input():
     )
 
 
-@pytest.mark.parametrize(
-    ("argv", "host", "port"),
-    [
-        ([], "127.0.0.1", None),
-        (
-            ["--host", "192.0.2.10", "--port", "7861", "--allow-network"],
-            "192.0.2.10",
-            7861,
-        ),
-    ],
-)
-def test_main_allows_gradio_to_serve_generation_history(
-    monkeypatch, tmp_path, argv, host, port
-):
+@pytest.fixture
+def launch_main(monkeypatch, tmp_path):
+    """Run main() with Gradio's launch and static-path registry replaced."""
     artifact_root = tmp_path / "app-data" / "generations"
-    launched_with = {}
+    launched = {}
 
     class FakeDemo:
         def launch(self, **kwargs):
-            launched_with.update(kwargs)
+            launched.update(kwargs)
 
+    monkeypatch.delenv(app.PASSWORD_ENV_VAR, raising=False)
     monkeypatch.setattr(
         app, "HISTORY_STORE", SimpleNamespace(artifact_root=str(artifact_root))
     )
@@ -2532,24 +2522,81 @@ def test_main_allows_gradio_to_serve_generation_history(
         app, "is_playback_available", lambda soundfont=None: (True, None)
     )
     monkeypatch.setattr(app, "create_demo", lambda playback_status=None: FakeDemo())
+    monkeypatch.setattr(
+        app.gr,
+        "set_static_paths",
+        lambda paths: launched.setdefault("static_paths", paths),
+    )
 
-    app.main(argv)
+    def run(argv, password=None):
+        if password is not None:
+            monkeypatch.setenv(app.PASSWORD_ENV_VAR, password)
+        app.main(argv)
+        return launched
 
-    assert launched_with == {
-        "server_name": host,
-        "server_port": port,
-        "allowed_paths": [str(artifact_root.resolve())],
+    run.artifact_root = str(artifact_root.resolve())
+    return run
+
+
+def test_main_serves_generations_in_place(launch_main):
+    launched = launch_main(["--port", "7861"])
+
+    assert launched == {
+        "static_paths": [launch_main.artifact_root],
+        "server_name": "127.0.0.1",
+        "server_port": 7861,
+        "allowed_paths": [launch_main.artifact_root],
+        "blocked_paths": [app.gr.utils.get_upload_folder()],
+        "share": False,
+        "auth": None,
+        "enable_monitoring": False,
         "css": app.APP_CSS,
     }
 
 
 @pytest.mark.parametrize(
-    "argv",
-    [["--host", "192.0.2.10"], ["--port", "0"], ["--port", "65536"]],
+    ("host", "password", "auth", "notice"),
+    [
+        ("127.0.0.1", "secret", None, None),
+        ("100.87.21.22", None, None, "Network access via Tailscale with no login"),
+        ("100.87.21.22", "secret", ("conductor", "secret"), "Login required"),
+        ("192.168.1.50", "secret", ("conductor", "secret"), "Login required"),
+        ("0.0.0.0", "secret", ("conductor", "secret"), "Login required"),
+    ],
 )
-def test_main_rejects_invalid_launch_arguments(argv):
+def test_main_requires_login_beyond_tailscale(
+    launch_main, capsys, host, password, auth, notice
+):
+    launched = launch_main(["--host", host, "--allow-network"], password)
+
+    assert launched["auth"] == auth
+    output = capsys.readouterr().out
+    if notice:
+        assert notice in output
+    else:
+        assert "Login required" not in output
+        assert "Tailscale" not in output
+
+
+def test_main_enables_monitoring_on_request(launch_main):
+    assert launch_main(["--monitoring"])["enable_monitoring"] is True
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--host", "192.0.2.10"],
+        ["--host", "100.87.21.22"],
+        ["--host", "0.0.0.0", "--allow-network"],
+        ["--host", "192.168.1.50", "--allow-network"],
+        ["--host", "mybox.tailnet.ts.net", "--allow-network"],
+        ["--port", "0"],
+        ["--port", "65536"],
+    ],
+)
+def test_main_rejects_unsafe_or_invalid_launch_arguments(launch_main, argv):
     with pytest.raises(SystemExit) as exc:
-        app.main(argv)
+        launch_main(argv)
     assert exc.value.code == 2
 
 

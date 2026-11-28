@@ -1926,25 +1926,39 @@ def test_load_history_item_warns_when_saved_soundfont_is_missing(monkeypatch, tm
 
 
 @pytest.mark.parametrize(
-    ("saved_audio", "soundfonts", "expected_status"),
+    ("saved_audio", "soundfonts", "playback_error", "expected_status"),
     [
         (
             "deleted",
             ["piano.sf2"],
+            None,
             "Saved audio is missing. Click Re-render Audio to restore it.",
         ),
         (
             "deleted",
             [],
+            "No SoundFont selected.",
             "Saved audio is missing. Click Re-render Audio to restore it. "
-            "Select a SoundFont first.",
+            "Audio unavailable. No SoundFont selected.",
         ),
-        (None, ["piano.sf2"], ""),
+        (
+            "deleted",
+            ["piano.sf2"],
+            "FFmpeg not found.",
+            "Saved audio is missing. Click Re-render Audio to restore it. "
+            "Audio unavailable. FFmpeg not found.",
+        ),
+        (None, ["piano.sf2"], None, ""),
     ],
-    ids=["deleted-mp3", "deleted-mp3-no-soundfont", "never-rendered"],
+    ids=[
+        "deleted-mp3",
+        "deleted-mp3-no-soundfont",
+        "deleted-mp3-no-playback",
+        "never-rendered",
+    ],
 )
 def test_load_history_item_reports_missing_saved_audio(
-    monkeypatch, tmp_path, saved_audio, soundfonts, expected_status
+    monkeypatch, tmp_path, saved_audio, soundfonts, playback_error, expected_status
 ):
     midi_path = _write_binary_file(tmp_path / "loop.mid")
     audio_path = str(tmp_path / "loop.mp3") if saved_audio else None
@@ -1973,7 +1987,9 @@ def test_load_history_item_reports_missing_saved_audio(
     monkeypatch.setattr(app, "MidiFile", lambda path: object())
     monkeypatch.setattr(app, "visualize_midi_plotly", lambda midi: "viz")
     monkeypatch.setattr(
-        app, "is_playback_available", lambda soundfont_name=None: (True, None)
+        app,
+        "is_playback_available",
+        lambda soundfont_name=None: (playback_error is None, playback_error),
     )
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
 

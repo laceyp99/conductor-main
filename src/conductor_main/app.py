@@ -1236,11 +1236,12 @@ def load_history_item(gen_id):
     audio_path = (
         gen.audio_path if gen.audio_path and Path(gen.audio_path).exists() else None
     )
-    # Only warn when audio was saved and later lost; Stop Waiting runs never had it.
+    # Only warn when audio was saved and later lost, not for generations that
+    # never rendered audio.
     if gen.audio_path and audio_path is None:
         warnings.append("Saved audio is missing. Click Re-render Audio to restore it.")
-        if get_selected_soundfont(saved_soundfont) is None:
-            warnings.append("Select a SoundFont first.")
+        if not rerender_available(saved_soundfont, gen.midi_path):
+            warnings.append(get_soundfont_status_message(saved_soundfont))
 
     return (
         gen.midi_path,

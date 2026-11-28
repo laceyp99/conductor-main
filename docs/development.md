@@ -48,7 +48,7 @@ Reinstall that SoundFont, refresh the list, or select another SoundFont and re-r
 
 ### A saved history item says its audio is missing
 
-The generation's MP3 was deleted or moved after it was saved. The MIDI is intact; click **Re-render Audio** to create a new MP3. If no SoundFont is installed, add one and click **Refresh SoundFonts** first.
+The generation's MP3 was deleted or moved after it was saved. The MIDI is intact; click **Re-render Audio** to create a new MP3. If the notice also says "Audio unavailable", fix that first: install a SoundFont and click **Refresh SoundFonts**, or install FluidSynth and FFmpeg.
 
 ## Current Limitations
 

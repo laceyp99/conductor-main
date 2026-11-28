@@ -1237,10 +1237,13 @@ def load_history_item(gen_id):
         gen.audio_path if gen.audio_path and Path(gen.audio_path).exists() else None
     )
     # Core reports a deleted MP3 and a never-rendered generation the same way
-    # (audio_path=None), so one notice covers both.
+    # (audio_path=None), so one notice covers both. Only point to Re-render
+    # Audio when the button is enabled; otherwise name what blocks it.
     if audio_path is None:
-        warnings.append("No saved audio. Click Re-render Audio to create it.")
-        if not rerender_available(saved_soundfont, gen.midi_path):
+        warnings.append("No saved audio.")
+        if rerender_available(saved_soundfont, gen.midi_path):
+            warnings.append("Click Re-render Audio to create it.")
+        else:
             warnings.append(get_soundfont_status_message(saved_soundfont))
 
     return (

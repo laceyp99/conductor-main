@@ -1925,25 +1925,26 @@ def test_load_history_item_warns_when_saved_soundfont_is_missing(monkeypatch, tm
     assert reasoning_control == "effort"
 
 
-NO_AUDIO_NOTICE = "No saved audio. Click Re-render Audio to create it."
+NO_AUDIO_NOTICE = "No saved audio."
+RERENDER_HINT = "No saved audio. Click Re-render Audio to create it."
 
 
 @pytest.mark.parametrize(
     ("audio_state", "soundfonts", "playback_error", "expected_notice"),
     [
-        ("deleted", ["old.sf2"], None, NO_AUDIO_NOTICE),
-        ("never-rendered", ["old.sf2"], None, NO_AUDIO_NOTICE),
+        ("deleted", ["old.sf2"], None, RERENDER_HINT),
+        ("never-rendered", ["old.sf2"], None, RERENDER_HINT),
         (
             "deleted",
             [],
             "No SoundFont selected.",
-            f"{NO_AUDIO_NOTICE} Audio unavailable. No SoundFont selected.",
+            "No saved audio. Audio unavailable. No SoundFont selected.",
         ),
         (
             "deleted",
             ["old.sf2"],
             "FFmpeg not found.",
-            f"{NO_AUDIO_NOTICE} Audio unavailable. FFmpeg not found.",
+            "No saved audio. Audio unavailable. FFmpeg not found.",
         ),
         ("present", ["old.sf2"], None, None),
     ],

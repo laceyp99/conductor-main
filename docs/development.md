@@ -46,6 +46,10 @@ Check FluidSynth, FFmpeg, and SoundFont availability. This is an optional audio 
 
 Reinstall that SoundFont, refresh the list, or select another SoundFont and re-render the saved MIDI.
 
+### A saved history item says "No saved audio"
+
+The generation has MIDI but no MP3. Either its audio was never rendered (for example, it finished after **Stop Waiting**), or the MP3 was deleted or moved. The MIDI is intact; click **Re-render Audio** to create a new MP3. If the notice says "Audio unavailable" instead, Re-render Audio is disabled until you install a SoundFont and click **Refresh SoundFonts**, or install FluidSynth and FFmpeg.
+
 ## Current Limitations
 
 - Loops are four bars in 4/4 at 120 BPM.

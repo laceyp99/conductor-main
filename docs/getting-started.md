@@ -37,10 +37,12 @@ By default the app binds to `127.0.0.1`, so only this machine can reach it. Bind
 | `--host` | Who can reach it | Login |
 |---|---|---|
 | `127.0.0.1`, `::1`, `localhost` | This machine only | Never |
-| Tailscale address (`100.64.0.0/10`) | Devices on your tailnet | Only if `CONDUCTOR_MAIN_PASSWORD` is set |
-| Private LAN address, `0.0.0.0`, `::`, public address, or any other hostname | Anyone on those networks | Required; the app refuses to start without `CONDUCTOR_MAIN_PASSWORD` |
+| Tailscale IPv4 address (`100.64.0.0/10`) | Devices on your tailnet | Only if `CONDUCTOR_MAIN_PASSWORD` is set |
+| Tailscale IPv6 address, private LAN address, `0.0.0.0`, `::`, public address, or any other hostname | Anyone on those networks | Required; the app refuses to start without `CONDUCTOR_MAIN_PASSWORD` |
 
-To run on your tailnet without a login:
+Only Tailscale's IPv4 range is trusted. A Tailscale IPv6 address (`fd7a:115c:a1e0::/48`) is treated like any other network address.
+
+To run on your tailnet without a login, bind to this machine's Tailscale IPv4 address (`100.x.y.z`):
 
 ```powershell
 uv run --locked conductor-main --host "<tailscale-ip>" --port 7861 --allow-network
@@ -64,7 +66,7 @@ Anyone who can open the app, with or without a login, can:
 Keep these limits in mind:
 
 - **The app serves plain HTTP.** The password and all traffic travel unencrypted, so use a login only on networks you trust, or put the app behind Tailscale or an HTTPS reverse proxy.
-- **The `100.64.0.0/10` range is also used for carrier-grade NAT** by some ISPs and mobile hotspots. The app treats it as a tailnet; if this machine gets such an address from an ISP instead, set `CONDUCTOR_MAIN_PASSWORD` or use firewall rules.
+- **The `100.64.0.0/10` range is also used for carrier-grade NAT** by some ISPs and mobile hotspots. The app treats it as a Tailscale IPv4 tailnet; if this machine gets such an address from an ISP instead, set `CONDUCTOR_MAIN_PASSWORD` or use firewall rules.
 - **Gradio's `/monitoring/summary` endpoint is always reachable**, even behind the login. It shows callback names, request counts, and timings, but no prompts, files, or keys.
 
 Public share links are always off and Gradio analytics are disabled. Gradio's traffic dashboard is off by default; pass `--monitoring` to enable it, and the app prints the dashboard's private URL at startup.

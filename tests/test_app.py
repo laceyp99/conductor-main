@@ -2666,6 +2666,7 @@ def test_main_enables_monitoring_on_request(launch_main):
         ["--host", "0.0.0.0", "--allow-network"],
         ["--host", "192.168.1.50", "--allow-network"],
         ["--host", "mybox.tailnet.ts.net", "--allow-network"],
+        ["--host", "fd7a:115c:a1e0::1", "--allow-network"],
         ["--port", "0"],
         ["--port", "65536"],
     ],

@@ -50,8 +50,9 @@ DEFAULT_TEMPERATURE = 0.1
 CONDUCTOR_APP_DIRNAME = "main"
 HISTORY_PROMPT_MAX_CHARS = 120
 DELETE_CONFIRMATION_PROMPT = "Confirm deletion of the selected generation."
-# Tailscale assigns tailnet addresses from this range, so a bind here is
-# reachable only by tailnet peers. Other network binds require a login.
+# Tailscale assigns tailnet IPv4 addresses from this range, so a bind here is
+# reachable only by tailnet peers. Other network binds, including Tailscale
+# IPv6 addresses, require a login.
 TAILSCALE_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 PASSWORD_ENV_VAR = "CONDUCTOR_MAIN_PASSWORD"
 LOGIN_USERNAME = "conductor"
@@ -1844,7 +1845,7 @@ def main(argv=None):
         "--allow-network",
         action="store_true",
         help=(
-            "Allow binding to a network address. Tailscale addresses need no "
+            "Allow binding to a network address. Tailscale IPv4 addresses need no "
             f"login unless {PASSWORD_ENV_VAR} is set; any other network address "
             "requires it"
         ),
@@ -1864,7 +1865,7 @@ def main(argv=None):
     if access == "network" and not password:
         parser.error(
             f"binding to {args.host} requires {PASSWORD_ENV_VAR}; only loopback and "
-            f"Tailscale ({TAILSCALE_NETWORK}) addresses run without a login"
+            f"Tailscale IPv4 ({TAILSCALE_NETWORK}) addresses run without a login"
         )
     auth = (LOGIN_USERNAME, password) if access != "loopback" and password else None
 

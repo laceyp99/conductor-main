@@ -38,8 +38,8 @@ uv run --locked conductor-main --host "<tailscale-ip>" --port 7861 --allow-netwo
 
 Replace `<tailscale-ip>` with this machine's Tailscale IP, then open
 `http://<tailscale-ip>:7861/` from a machine that can reach that interface.
-Network binding requires `--allow-network`. Tailscale addresses run without a
-login; any other network address requires `CONDUCTOR_MAIN_PASSWORD`. See
+Network binding requires `--allow-network`. Tailscale addresses need no login
+unless `CONDUCTOR_MAIN_PASSWORD` is set; any other network address requires it. See
 [Network Access](docs/getting-started.md#network-access) for what a connected
 user can do. `GRADIO_SERVER_NAME` is ignored; use `--host` to select the bind
 address.

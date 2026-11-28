@@ -1835,8 +1835,9 @@ def main(argv=None):
         "--allow-network",
         action="store_true",
         help=(
-            "Allow binding to a network address. Tailscale addresses run without "
-            f"a login; any other network address requires {PASSWORD_ENV_VAR}"
+            "Allow binding to a network address. Tailscale addresses need no "
+            f"login unless {PASSWORD_ENV_VAR} is set; any other network address "
+            "requires it"
         ),
     )
     parser.add_argument(

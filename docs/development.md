@@ -46,9 +46,9 @@ Check FluidSynth, FFmpeg, and SoundFont availability. This is an optional audio 
 
 Reinstall that SoundFont, refresh the list, or select another SoundFont and re-render the saved MIDI.
 
-### A saved history item says its audio is missing
+### A saved history item says "No saved audio"
 
-The generation's MP3 was deleted or moved after it was saved. The MIDI is intact; click **Re-render Audio** to create a new MP3. If the notice also says "Audio unavailable", fix that first: install a SoundFont and click **Refresh SoundFonts**, or install FluidSynth and FFmpeg.
+The generation has MIDI but no MP3. Either its audio was never rendered (for example, it finished after **Stop Waiting**), or the MP3 was deleted or moved. The MIDI is intact; click **Re-render Audio** to create a new MP3. If the notice also says "Audio unavailable", fix that first: install a SoundFont and click **Refresh SoundFonts**, or install FluidSynth and FFmpeg.
 
 ## Current Limitations
 

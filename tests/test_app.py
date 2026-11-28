@@ -1925,67 +1925,63 @@ def test_load_history_item_warns_when_saved_soundfont_is_missing(monkeypatch, tm
     assert reasoning_control == "effort"
 
 
+NO_AUDIO_NOTICE = "No saved audio. Click Re-render Audio to create it."
+
+
 @pytest.mark.parametrize(
-    ("saved_audio", "soundfonts", "playback_error", "expected_status"),
+    ("audio_state", "soundfonts", "playback_error", "expected_notice"),
     [
-        (
-            "deleted",
-            ["piano.sf2"],
-            None,
-            "Saved audio is missing. Click Re-render Audio to restore it.",
-        ),
+        ("deleted", ["old.sf2"], None, NO_AUDIO_NOTICE),
+        ("never-rendered", ["old.sf2"], None, NO_AUDIO_NOTICE),
         (
             "deleted",
             [],
             "No SoundFont selected.",
-            "Saved audio is missing. Click Re-render Audio to restore it. "
-            "Audio unavailable. No SoundFont selected.",
+            f"{NO_AUDIO_NOTICE} Audio unavailable. No SoundFont selected.",
         ),
         (
             "deleted",
-            ["piano.sf2"],
+            ["old.sf2"],
             "FFmpeg not found.",
-            "Saved audio is missing. Click Re-render Audio to restore it. "
-            "Audio unavailable. FFmpeg not found.",
+            f"{NO_AUDIO_NOTICE} Audio unavailable. FFmpeg not found.",
         ),
-        (None, ["piano.sf2"], None, ""),
+        ("present", ["old.sf2"], None, None),
     ],
     ids=[
         "deleted-mp3",
-        "deleted-mp3-no-soundfont",
-        "deleted-mp3-no-playback",
         "never-rendered",
+        "no-soundfont",
+        "no-playback",
+        "audio-present",
     ],
 )
-def test_load_history_item_reports_missing_saved_audio(
-    monkeypatch, tmp_path, saved_audio, soundfonts, playback_error, expected_status
+def test_load_history_item_reports_missing_audio_from_real_store(
+    monkeypatch,
+    saved_audio_generation,
+    audio_state,
+    soundfonts,
+    playback_error,
+    expected_notice,
 ):
-    midi_path = _write_binary_file(tmp_path / "loop.mid")
-    audio_path = str(tmp_path / "loop.mp3") if saved_audio else None
-    google_model = next(iter(app.get_model_info()["models"]["Google"]))
+    generation = saved_audio_generation
+    if audio_state == "deleted":
+        Path(generation.audio_path).unlink()
+    elif audio_state == "never-rendered":
+        workspace = app.HISTORY_STORE.create_generation_workspace()
+        _write_binary_file(Path(workspace.midi_path))
+        generation = app.HISTORY_STORE.finalize_generation(
+            workspace,
+            prompt="no audio",
+            key="C",
+            scale="minor",
+            model=generation.model,
+            provider="Google",
+            temperature=0.1,
+            audio_render_succeeded=False,
+        )
 
     monkeypatch.setattr(app, "get_soundfont_choices", lambda: soundfonts)
-    monkeypatch.setattr(app, "get_default_soundfont", lambda: "piano.sf2")
-    monkeypatch.setattr(
-        app,
-        "get_generation",
-        lambda gen_id: SimpleNamespace(
-            midi_path=str(midi_path),
-            audio_path=audio_path,
-            soundfont="piano.sf2" if soundfonts else None,
-            id=gen_id,
-            key="C",
-            scale="major",
-            prompt="saved prompt",
-            provider="Google",
-            model=google_model,
-            temperature=0.6,
-            use_thinking=False,
-            effort="low",
-        ),
-    )
-    monkeypatch.setattr(app, "MidiFile", lambda path: object())
-    monkeypatch.setattr(app, "visualize_midi_plotly", lambda midi: "viz")
+    monkeypatch.setattr(app, "get_default_soundfont", lambda: "old.sf2")
     monkeypatch.setattr(
         app,
         "is_playback_available",
@@ -1993,10 +1989,15 @@ def test_load_history_item_reports_missing_saved_audio(
     )
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
 
-    result = app.load_history_item("gen_1")
+    result = app.load_history_item(generation.id)
+    status = result[4]
 
-    assert result[1] is None
-    assert result[4] == expected_status
+    if expected_notice is None:
+        assert result[1] == generation.audio_path
+        assert NO_AUDIO_NOTICE not in status
+    else:
+        assert result[1] is None
+        assert status.endswith(expected_notice)
 
 
 def test_load_history_item_error_paths_preserve_parameter_controls(

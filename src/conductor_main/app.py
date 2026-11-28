@@ -1236,10 +1236,10 @@ def load_history_item(gen_id):
     audio_path = (
         gen.audio_path if gen.audio_path and Path(gen.audio_path).exists() else None
     )
-    # Only warn when audio was saved and later lost, not for generations that
-    # never rendered audio.
-    if gen.audio_path and audio_path is None:
-        warnings.append("Saved audio is missing. Click Re-render Audio to restore it.")
+    # Core reports a deleted MP3 and a never-rendered generation the same way
+    # (audio_path=None), so one notice covers both.
+    if audio_path is None:
+        warnings.append("No saved audio. Click Re-render Audio to create it.")
         if not rerender_available(saved_soundfont, gen.midi_path):
             warnings.append(get_soundfont_status_message(saved_soundfont))
 

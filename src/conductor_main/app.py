@@ -742,19 +742,14 @@ AUDIO_RENDER_ERRORS = (
 )
 
 
-def render_saved_audio(midi_path, soundfont, generation_id, output_path=None):
-    """Render MIDI to MP3 and return the saved audio path.
+def render_saved_audio(midi_path, soundfont, generation_id):
+    """Render a saved generation's MIDI to MP3 and return the saved audio path.
 
-    With a generation ID, Core renders into a staging path and commits it to the
-    generation's metadata, so a failure leaves the saved audio untouched. Raises
-    one of AUDIO_RENDER_ERRORS on failure.
+    Core renders into a uniquely named staging path and commits it to the
+    generation's metadata, so a failure leaves the saved audio untouched and a
+    re-render never reuses a served URL. Raises one of AUDIO_RENDER_ERRORS on
+    failure.
     """
-    if not generation_id:
-        return midi_to_mp3(
-            midi_path,
-            output_path=output_path or str(Path(midi_path).with_suffix(".mp3")),
-            soundfont_name=soundfont,
-        )
     with HISTORY_STORE.stage_generation_audio(generation_id) as stage:
         midi_to_mp3(midi_path, output_path=stage.path, soundfont_name=soundfont)
         return stage.commit(soundfont=soundfont).audio_path
@@ -768,10 +763,10 @@ def rerender_current_audio(
     current_audio_path,
 ):
     """Re-render the current MIDI file with the selected SoundFont on demand."""
-    if not midi_path:
+    if not midi_path or not generation_id:
         return (
             current_audio_path,
-            "No MIDI file available to re-render.",
+            "No saved generation to re-render.",
             saved_soundfont,
             current_audio_path,
         )
@@ -807,7 +802,7 @@ def rerender_current_audio(
 
     try:
         persisted_audio_path = render_saved_audio(
-            midi_path, selected_soundfont, generation_id, current_audio_path
+            midi_path, selected_soundfont, generation_id
         )
     except AudioCommitRecoveryError as exc:
         # Core left the saved audio and metadata unchanged, so keep playing it.
@@ -1458,7 +1453,10 @@ def create_demo(playback_status=None):
 
                     # Output section
                     with gr.Row(), gr.Column():
-                        prog_output = gr.File(label="Download Generated MIDI")
+                        # Download only: re-render works on saved generations.
+                        prog_output = gr.File(
+                            label="Download Generated MIDI", interactive=False
+                        )
                         # Audio playback component
                         audio_output = gr.Audio(
                             label="Playback",

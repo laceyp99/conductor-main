@@ -1677,6 +1677,21 @@ def test_rerender_current_audio_skips_existing_matching_soundfont(
     assert current_audio_path == str(audio_path)
 
 
+def test_rerender_current_audio_requires_saved_generation(monkeypatch, tmp_path):
+    midi_path = _write_binary_file(tmp_path / "loop.mid")
+    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+
+    def fail_render(*args, **kwargs):
+        raise AssertionError("only saved generations are rendered")
+
+    monkeypatch.setattr(app, "midi_to_mp3", fail_render)
+
+    assert app.rerender_current_audio(
+        str(midi_path), "custom.sf2", None, None, None
+    ) == (None, "No saved generation to re-render.", None, None)
+    assert not (tmp_path / "loop.mp3").exists()
+
+
 @pytest.fixture
 def saved_audio_generation():
     workspace = app.HISTORY_STORE.create_generation_workspace()
@@ -2322,6 +2337,17 @@ def test_audio_playback_loops_generated_audio():
     )
 
     assert audio["props"]["loop"] is True
+
+
+def test_midi_output_is_download_only():
+    demo = app.create_demo(playback_status=(True, None))
+    midi = next(
+        component
+        for component in demo.config["components"]
+        if component["props"].get("label") == "Download Generated MIDI"
+    )
+
+    assert midi["props"]["interactive"] is False
 
 
 def test_audio_playback_rewinds_on_pause():

@@ -1940,6 +1940,82 @@ def test_load_history_item_warns_when_saved_soundfont_is_missing(monkeypatch, tm
     assert reasoning_control == "effort"
 
 
+NO_AUDIO_NOTICE = "No saved audio."
+RERENDER_HINT = "No saved audio. Click Re-render Audio to create it."
+
+
+@pytest.mark.parametrize(
+    ("audio_state", "soundfonts", "playback_error", "expected_notice"),
+    [
+        ("deleted", ["old.sf2"], None, RERENDER_HINT),
+        ("never-rendered", ["old.sf2"], None, RERENDER_HINT),
+        (
+            "deleted",
+            [],
+            "No SoundFont selected.",
+            "No saved audio. Audio unavailable. No SoundFont selected.",
+        ),
+        (
+            "deleted",
+            ["old.sf2"],
+            "FFmpeg not found.",
+            "No saved audio. Audio unavailable. FFmpeg not found.",
+        ),
+        ("present", ["old.sf2"], None, None),
+    ],
+    ids=[
+        "deleted-mp3",
+        "never-rendered",
+        "no-soundfont",
+        "no-playback",
+        "audio-present",
+    ],
+)
+def test_load_history_item_reports_missing_audio_from_real_store(
+    monkeypatch,
+    saved_audio_generation,
+    audio_state,
+    soundfonts,
+    playback_error,
+    expected_notice,
+):
+    generation = saved_audio_generation
+    if audio_state == "deleted":
+        Path(generation.audio_path).unlink()
+    elif audio_state == "never-rendered":
+        workspace = app.HISTORY_STORE.create_generation_workspace()
+        _write_binary_file(Path(workspace.midi_path))
+        generation = app.HISTORY_STORE.finalize_generation(
+            workspace,
+            prompt="no audio",
+            key="C",
+            scale="minor",
+            model=generation.model,
+            provider="Google",
+            temperature=0.1,
+            audio_render_succeeded=False,
+        )
+
+    monkeypatch.setattr(app, "get_soundfont_choices", lambda: soundfonts)
+    monkeypatch.setattr(app, "get_default_soundfont", lambda: "old.sf2")
+    monkeypatch.setattr(
+        app,
+        "is_playback_available",
+        lambda soundfont_name=None: (playback_error is None, playback_error),
+    )
+    monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
+
+    result = app.load_history_item(generation.id)
+    status = result[4]
+
+    if expected_notice is None:
+        assert result[1] == generation.audio_path
+        assert NO_AUDIO_NOTICE not in status
+    else:
+        assert result[1] is None
+        assert status.endswith(expected_notice)
+
+
 def test_load_history_item_error_paths_preserve_parameter_controls(
     monkeypatch, tmp_path
 ):

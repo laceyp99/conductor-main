@@ -2244,7 +2244,9 @@ def test_delete_requires_confirmation_and_clears_loaded_artifacts(
     assert result[0] == {"choices": [("remaining", "gen_2")], "value": None}
     assert result[1] == "Deleted generation"
     assert result[2:4] == ({"visible": True}, {"visible": False})
-    assert result[4:10] == (None, None, None, None, None, None)
+    assert result[4:6] == (None, None)
+    assert result[6] == app.empty_piano_roll()
+    assert result[7:10] == (None, None, None)
     assert result[10]["interactive"] is False
 
 
@@ -2401,6 +2403,17 @@ def test_history_toggle_resizes_piano_roll_after_sidebar_update():
     assert piano_roll["type"] == "plot"
     assert resize_dependency["trigger_after"] == toggle_dependency["id"]
     assert resize_dependency["queue"] is False
+
+
+def test_piano_roll_starts_with_a_figure_so_plotly_loads_at_page_load():
+    demo = app.create_demo(playback_status=(True, None))
+    piano_roll = next(
+        component
+        for component in demo.config["components"]
+        if component["props"].get("elem_id") == "piano-roll"
+    )
+
+    assert piano_roll["props"]["value"] is not None
 
 
 def test_audio_playback_loops_generated_audio():

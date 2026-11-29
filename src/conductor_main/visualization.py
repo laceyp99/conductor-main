@@ -9,6 +9,8 @@ BLACK_KEY_BACKGROUND = "#252540"
 GRID = "#2a2a4a"
 BAR_GRID = "#4a4a6a"
 TEXT = "#e0e0e0"
+# C3 to C5 with one key of padding, like a loaded roll.
+EMPTY_MINIMUM, EMPTY_MAXIMUM = 47, 73
 
 
 def _is_black_key(pitch):
@@ -80,7 +82,63 @@ def visualize_midi_plotly(input_midi):
     pitches = [note[0] for note in sixteenth_notes]
     minimum = max(0, min(pitches) - 1)
     maximum = min(127, max(pitches) + 1)
+    _draw_grid(figure, minimum, maximum)
 
+    colors, hover_text = [], []
+    for pitch, start, end, velocity in sixteenth_notes:
+        colors.append(_velocity_color(velocity))
+        bar = int(start // 16) + 1
+        beat = int((start % 16) // 4) + 1
+        subdivision = int(start % 4) + 1
+        name, octave = _note_label(pitch)
+        hover_text.append(
+            f"Note: {name}{octave}<br>Velocity: {velocity}<br>"
+            f"Position: Bar {bar}, Beat {beat}.{subdivision}<br>"
+            f"Duration: {_duration_label(end - start)}"
+        )
+
+    figure.add_trace(
+        go.Bar(
+            orientation="h",
+            base=[start for _, start, _, _ in sixteenth_notes],
+            x=[end - start for _, start, end, _ in sixteenth_notes],
+            y=pitches,
+            width=0.8,
+            marker={
+                "color": colors,
+                "line": {"color": "rgba(255,255,255,0.3)", "width": 1},
+            },
+            hovertext=hover_text,
+            hovertemplate="%{hovertext}<extra></extra>",
+            hoverlabel={"bgcolor": GRID, "font_size": 12, "font_color": TEXT},
+        )
+    )
+    return figure
+
+
+def empty_piano_roll():
+    """Return a blank four-bar grid shown before any MIDI is loaded.
+
+    Giving ``gr.Plot`` a figure at page load makes Gradio fetch and parse its
+    Plotly bundle while the user writes a prompt, instead of when the first
+    generation arrives. It also keeps the plot area the same size throughout.
+    """
+    figure = go.Figure()
+    _draw_grid(figure, EMPTY_MINIMUM, EMPTY_MAXIMUM)
+    figure.add_annotation(
+        text="Generate a loop to see its notes here",
+        xref="paper",
+        yref="paper",
+        x=0.5,
+        y=0.5,
+        showarrow=False,
+        font={"color": BAR_GRID, "size": 14},
+    )
+    return figure
+
+
+def _draw_grid(figure, minimum, maximum):
+    """Draw key shading, beat and bar lines, bar labels, and the shared layout."""
     for pitch in range(minimum, maximum + 1):
         if _is_black_key(pitch):
             figure.add_shape(
@@ -126,35 +184,6 @@ def visualize_midi_plotly(input_midi):
             yanchor="bottom",
         )
 
-    colors, hover_text = [], []
-    for pitch, start, end, velocity in sixteenth_notes:
-        colors.append(_velocity_color(velocity))
-        bar = int(start // 16) + 1
-        beat = int((start % 16) // 4) + 1
-        subdivision = int(start % 4) + 1
-        name, octave = _note_label(pitch)
-        hover_text.append(
-            f"Note: {name}{octave}<br>Velocity: {velocity}<br>"
-            f"Position: Bar {bar}, Beat {beat}.{subdivision}<br>"
-            f"Duration: {_duration_label(end - start)}"
-        )
-
-    figure.add_trace(
-        go.Bar(
-            orientation="h",
-            base=[start for _, start, _, _ in sixteenth_notes],
-            x=[end - start for _, start, end, _ in sixteenth_notes],
-            y=pitches,
-            width=0.8,
-            marker={
-                "color": colors,
-                "line": {"color": "rgba(255,255,255,0.3)", "width": 1},
-            },
-            hovertext=hover_text,
-            hovertemplate="%{hovertext}<extra></extra>",
-            hoverlabel={"bgcolor": GRID, "font_size": 12, "font_color": TEXT},
-        )
-    )
     ticks = [pitch for pitch in range(minimum, maximum + 1) if pitch % 12 == 0]
     labels = [f"{name}{octave}" for name, octave in map(_note_label, ticks)]
     figure.update_layout(
@@ -186,7 +215,6 @@ def visualize_midi_plotly(input_midi):
         hovermode="closest",
         modebar={"bgcolor": "rgba(0,0,0,0)", "color": TEXT, "activecolor": "#FF6B5B"},
     )
-    return figure
 
 
 # Install once on the Gradio plot. Plotly still handles full-bar hit testing;

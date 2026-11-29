@@ -1,6 +1,6 @@
 import mido
 
-from conductor_main.visualization import visualize_midi_plotly
+from conductor_main.visualization import empty_piano_roll, visualize_midi_plotly
 
 
 def test_note_hover_keeps_start_and_duration_for_side_selection():
@@ -23,3 +23,13 @@ def test_note_hover_keeps_start_and_duration_for_side_selection():
     assert list(notes.y) == [60, 62]
     assert "Bar 4, Beat 4.2" in notes.hovertext[1]
     assert "Duration: 3/16" in notes.hovertext[1]
+
+
+def test_empty_piano_roll_shows_the_grid_without_notes():
+    figure = empty_piano_roll()
+    labels = [annotation.text for annotation in figure.layout.annotations]
+
+    assert figure.data == ()
+    assert labels[:4] == ["Bar 1", "Bar 2", "Bar 3", "Bar 4"]
+    assert "Generate a loop" in labels[4]
+    assert figure.layout.height == 400

@@ -43,7 +43,11 @@ from conductor_core.providers import ollama as ollama_api
 from conductor_core.storage import FilesystemArtifactStore
 from mido import MidiFile
 
-from conductor_main.visualization import PIANO_ROLL_HOVER_JS, visualize_midi_plotly
+from conductor_main.visualization import (
+    PIANO_ROLL_HOVER_JS,
+    empty_piano_roll,
+    visualize_midi_plotly,
+)
 
 DEFAULT_PROVIDER = "Google"
 DEFAULT_TEMPERATURE = 0.1
@@ -968,7 +972,7 @@ def run_loop(
         yield (
             None,
             None,
-            None,
+            empty_piano_roll(),
             "Working on it...",
             gr.update(visible=True),
             None,
@@ -997,10 +1001,11 @@ def run_loop(
                     if progress_event is None:
                         break
                     status_message = progress_event.message
+                # The first yield already cleared the plot; don't resend it.
                 yield (
                     None,
                     None,
-                    None,
+                    gr.skip(),
                     status_message,
                     gr.update(visible=True),
                     None,
@@ -1066,7 +1071,16 @@ def run_loop(
 
     except Exception as e:
         # Catch any exception and yield the error message, hide the stop-waiting button.
-        yield None, None, None, str(e), gr.update(visible=False), None, None, None
+        yield (
+            None,
+            None,
+            empty_piano_roll(),
+            str(e),
+            gr.update(visible=False),
+            None,
+            None,
+            None,
+        )
 
 
 def toggle_history_sidebar(is_visible, selected_id, status=None):
@@ -1177,7 +1191,7 @@ def load_history_item(gen_id):
             None,
             None,
             get_soundfont_dropdown_update(),
-            None,
+            empty_piano_roll(),
             "No generation selected",
             None,
             None,
@@ -1192,7 +1206,7 @@ def load_history_item(gen_id):
             None,
             None,
             get_soundfont_dropdown_update(),
-            None,
+            empty_piano_roll(),
             f"Generation {gen_id} not found",
             None,
             None,
@@ -1207,7 +1221,7 @@ def load_history_item(gen_id):
             None,
             None,
             get_soundfont_dropdown_update(gen.soundfont),
-            None,
+            empty_piano_roll(),
             f"MIDI file not found: {gen.midi_path}",
             None,
             None,
@@ -1231,7 +1245,7 @@ def load_history_item(gen_id):
         midi = MidiFile(gen.midi_path)
         visualization = visualize_midi_plotly(midi)
     except Exception:
-        visualization = None
+        visualization = empty_piano_roll()
 
     # Get audio path if it exists
     audio_path = (
@@ -1295,7 +1309,7 @@ def delete_history_item(
         gr.update(visible=False),
         None if deleted_active else gr.update(),
         None if deleted_active else gr.update(),
-        None if deleted_active else gr.update(),
+        empty_piano_roll() if deleted_active else gr.update(),
         None if deleted_active else current_generation_id,
         None if deleted_active else current_saved_soundfont,
         None if deleted_active else current_audio_path,
@@ -1500,8 +1514,12 @@ def create_demo(playback_status=None):
                                 interactive=rerender_available(default_soundfont, None),
                             )
 
+                    # A blank grid makes Gradio load Plotly while the page is
+                    # idle, so the first generation's roll draws without delay.
                     vis_output = gr.Plot(
-                        label="MIDI Visualization", elem_id="piano-roll"
+                        value=empty_piano_roll(),
+                        label="MIDI Visualization",
+                        elem_id="piano-roll",
                     )
                     error_message = gr.Textbox(label="Status", interactive=False)
 
@@ -1606,7 +1624,7 @@ def create_demo(playback_status=None):
                         fn=lambda: (
                             None,
                             None,
-                            None,
+                            empty_piano_roll(),
                             "Stopped waiting. The provider request may still finish in the background.",
                             gr.update(visible=False),
                             None,

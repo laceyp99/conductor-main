@@ -109,7 +109,7 @@ def visualize_midi_plotly(input_midi):
     return figure
 
 
-def empty_piano_roll(message="Generate a loop to see its notes here"):
+def empty_piano_roll(message="No loop loaded"):
     """Return a blank four-bar grid with ``message`` in the middle.
 
     Giving ``gr.Plot`` a figure at page load makes Gradio fetch and parse its

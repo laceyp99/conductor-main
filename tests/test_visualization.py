@@ -31,7 +31,7 @@ def test_empty_piano_roll_shows_the_grid_without_notes():
 
     assert figure.data == ()
     assert labels[:4] == ["Bar 1", "Bar 2", "Bar 3", "Bar 4"]
-    assert "Generate a loop" in labels[4]
+    assert labels[4] == "No loop loaded"
     assert figure.layout.height == 400
 
 

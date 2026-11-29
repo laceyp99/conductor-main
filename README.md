@@ -36,10 +36,14 @@ To bind to a specific network interface and port:
 uv run --locked conductor-main --host "<tailscale-ip>" --port 7861 --allow-network
 ```
 
-Replace `<tailscale-ip>` with this machine's Tailscale IP, then open
-`http://<tailscale-ip>:7861/` from a machine that can reach that interface.
-Network binding requires `--allow-network`; the UI has no authentication.
-`GRADIO_SERVER_NAME` is ignored; use `--host` to select the bind address.
+Replace `<tailscale-ip>` with this machine's Tailscale IPv4 address
+(`100.x.y.z`), then open `http://<tailscale-ip>:7861/` from a machine that can
+reach that interface. Network binding requires `--allow-network`. Tailscale
+IPv4 addresses need no login unless `CONDUCTOR_MAIN_PASSWORD` is set; any other
+network address, including a Tailscale IPv6 address, requires it. See
+[Network Access](docs/getting-started.md#network-access) for what a connected
+user can do. `GRADIO_SERVER_NAME` is ignored; use `--host` to select the bind
+address.
 
 ## Key Features
 

@@ -50,6 +50,12 @@ DEFAULT_TEMPERATURE = 0.1
 CONDUCTOR_APP_DIRNAME = "main"
 HISTORY_PROMPT_MAX_CHARS = 120
 DELETE_CONFIRMATION_PROMPT = "Confirm deletion of the selected generation."
+# Tailscale assigns tailnet IPv4 addresses from this range, so a bind here is
+# reachable only by tailnet peers. Other network binds, including Tailscale
+# IPv6 addresses, require a login.
+TAILSCALE_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+PASSWORD_ENV_VAR = "CONDUCTOR_MAIN_PASSWORD"
+LOGIN_USERNAME = "conductor"
 # 0 sends no num_ctx, so Ollama's own default applies.
 OLLAMA_CONTEXT_SIZE_CHOICES = [("Ollama default", 0)] + [
     (f"{size:,}", size) for size in (1024, 4096, 16384, 65536, 262144)
@@ -742,19 +748,14 @@ AUDIO_RENDER_ERRORS = (
 )
 
 
-def render_saved_audio(midi_path, soundfont, generation_id, output_path=None):
-    """Render MIDI to MP3 and return the saved audio path.
+def render_saved_audio(midi_path, soundfont, generation_id):
+    """Render a saved generation's MIDI to MP3 and return the saved audio path.
 
-    With a generation ID, Core renders into a staging path and commits it to the
-    generation's metadata, so a failure leaves the saved audio untouched. Raises
-    one of AUDIO_RENDER_ERRORS on failure.
+    Core renders into a uniquely named staging path and commits it to the
+    generation's metadata, so a failure leaves the saved audio untouched and a
+    re-render never reuses a served URL. Raises one of AUDIO_RENDER_ERRORS on
+    failure.
     """
-    if not generation_id:
-        return midi_to_mp3(
-            midi_path,
-            output_path=output_path or str(Path(midi_path).with_suffix(".mp3")),
-            soundfont_name=soundfont,
-        )
     with HISTORY_STORE.stage_generation_audio(generation_id) as stage:
         midi_to_mp3(midi_path, output_path=stage.path, soundfont_name=soundfont)
         return stage.commit(soundfont=soundfont).audio_path
@@ -768,10 +769,10 @@ def rerender_current_audio(
     current_audio_path,
 ):
     """Re-render the current MIDI file with the selected SoundFont on demand."""
-    if not midi_path:
+    if not midi_path or not generation_id:
         return (
             current_audio_path,
-            "No MIDI file available to re-render.",
+            "No saved generation to re-render.",
             saved_soundfont,
             current_audio_path,
         )
@@ -807,7 +808,7 @@ def rerender_current_audio(
 
     try:
         persisted_audio_path = render_saved_audio(
-            midi_path, selected_soundfont, generation_id, current_audio_path
+            midi_path, selected_soundfont, generation_id
         )
     except AudioCommitRecoveryError as exc:
         # Core left the saved audio and metadata unchanged, so keep playing it.
@@ -1342,7 +1343,7 @@ def create_demo(playback_status=None):
 
     playback_available, _playback_error = playback_status
 
-    with gr.Blocks() as demo:
+    with gr.Blocks(analytics_enabled=False) as demo:
         # State for sidebar visibility
         sidebar_visible = gr.State(value=False)
         current_generation_id = gr.State(value=None)
@@ -1467,7 +1468,10 @@ def create_demo(playback_status=None):
 
                     # Output section
                     with gr.Row(), gr.Column():
-                        prog_output = gr.File(label="Download Generated MIDI")
+                        # Download only: re-render works on saved generations.
+                        prog_output = gr.File(
+                            label="Download Generated MIDI", interactive=False
+                        )
                         # Audio playback component
                         audio_output = gr.Audio(
                             label="Playback",
@@ -1813,6 +1817,23 @@ def create_demo(playback_status=None):
     return demo
 
 
+def classify_host(host):
+    """Return "loopback", "tailscale", or "network" for a bind address.
+
+    Hostnames other than localhost cannot be classified from the name, so they
+    count as "network".
+    """
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return "loopback" if host.lower() == "localhost" else "network"
+    if address.is_loopback:
+        return "loopback"
+    if address in TAILSCALE_NETWORK:
+        return "tailscale"
+    return "network"
+
+
 def main(argv=None):
     """Run the Gradio app."""
     parser = argparse.ArgumentParser(description="Run the Conductor Main UI.")
@@ -1823,17 +1844,30 @@ def main(argv=None):
     parser.add_argument(
         "--allow-network",
         action="store_true",
-        help="Allow binding to a network address (the UI has no authentication)",
+        help=(
+            "Allow binding to a network address. Tailscale IPv4 addresses need no "
+            f"login unless {PASSWORD_ENV_VAR} is set; any other network address "
+            "requires it"
+        ),
+    )
+    parser.add_argument(
+        "--monitoring",
+        action="store_true",
+        help="Enable Gradio's traffic monitoring dashboard (URL printed at startup)",
     )
     args = parser.parse_args(argv)
     if args.port is not None and not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
-    try:
-        is_loopback = ipaddress.ip_address(args.host).is_loopback
-    except ValueError:
-        is_loopback = args.host.lower() == "localhost"
-    if not is_loopback and not args.allow_network:
+    access = classify_host(args.host)
+    if access != "loopback" and not args.allow_network:
         parser.error("binding to a network address requires --allow-network")
+    password = os.environ.get(PASSWORD_ENV_VAR) or None
+    if access == "network" and not password:
+        parser.error(
+            f"binding to {args.host} requires {PASSWORD_ENV_VAR}; only loopback and "
+            f"Tailscale IPv4 ({TAILSCALE_NETWORK}) addresses run without a login"
+        )
+    auth = (LOGIN_USERNAME, password) if access != "loopback" and password else None
 
     # Surface conductor_core (and app) log records on the console. Core only
     # emits records; configuring handlers is the application's responsibility.
@@ -1848,11 +1882,31 @@ def main(argv=None):
     if not playback_available:
         print(f"Warning: {get_playback_status_message(default_soundfont)}")
 
+    if auth:
+        print(
+            f"Login required (username '{LOGIN_USERNAME}'). Traffic is plain HTTP "
+            "and unencrypted on the network."
+        )
+    elif access == "tailscale":
+        print(
+            "Network access via Tailscale with no login: anyone on your tailnet "
+            "can use this app and your API keys."
+        )
+
+    # Serve generations from disk instead of copying them into Gradio's cache,
+    # so a deleted generation's URLs stop working. Core names every audio
+    # render uniquely, so a re-render never reuses a served URL.
+    artifact_root = str(Path(HISTORY_STORE.artifact_root).resolve())
+    gr.set_static_paths([artifact_root])
     demo = create_demo(playback_status=playback_status)
     demo.launch(
         server_name=args.host,
         server_port=args.port,
-        allowed_paths=[str(Path(HISTORY_STORE.artifact_root).resolve())],
+        allowed_paths=[artifact_root],
+        blocked_paths=[gr.utils.get_upload_folder()],
+        share=False,
+        auth=auth,
+        enable_monitoring=args.monitoring,
         css=APP_CSS,
     )
 

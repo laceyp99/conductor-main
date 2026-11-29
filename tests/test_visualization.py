@@ -33,3 +33,15 @@ def test_empty_piano_roll_shows_the_grid_without_notes():
     assert labels[:4] == ["Bar 1", "Bar 2", "Bar 3", "Bar 4"]
     assert "Generate a loop" in labels[4]
     assert figure.layout.height == 400
+
+
+def test_midi_without_notes_keeps_the_empty_grid_size():
+    midi = mido.MidiFile()
+    midi.tracks.append(mido.MidiTrack())
+
+    figure = visualize_midi_plotly(midi)
+    labels = [annotation.text for annotation in figure.layout.annotations]
+
+    assert figure.data == ()
+    assert labels[-1] == "No notes found"
+    assert figure.layout.height == empty_piano_roll().layout.height

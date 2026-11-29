@@ -67,17 +67,10 @@ def visualize_midi_plotly(input_midi):
         )
         for pitch, start, end, velocity in notes
     ]
-    figure = go.Figure()
     if not sixteenth_notes:
-        figure.add_annotation(
-            text="No notes found",
-            xref="paper",
-            yref="paper",
-            x=0.5,
-            y=0.5,
-            showarrow=False,
-        )
-        return figure
+        return empty_piano_roll("No notes found")
+
+    figure = go.Figure()
 
     pitches = [note[0] for note in sixteenth_notes]
     minimum = max(0, min(pitches) - 1)
@@ -116,17 +109,18 @@ def visualize_midi_plotly(input_midi):
     return figure
 
 
-def empty_piano_roll():
-    """Return a blank four-bar grid shown before any MIDI is loaded.
+def empty_piano_roll(message="Generate a loop to see its notes here"):
+    """Return a blank four-bar grid with ``message`` in the middle.
 
     Giving ``gr.Plot`` a figure at page load makes Gradio fetch and parse its
     Plotly bundle while the user writes a prompt, instead of when the first
-    generation arrives. It also keeps the plot area the same size throughout.
+    generation arrives. Every empty state uses this grid, so the plot area
+    keeps the same size throughout.
     """
     figure = go.Figure()
     _draw_grid(figure, EMPTY_MINIMUM, EMPTY_MAXIMUM)
     figure.add_annotation(
-        text="Generate a loop to see its notes here",
+        text=message,
         xref="paper",
         yref="paper",
         x=0.5,

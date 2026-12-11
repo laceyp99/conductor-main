@@ -22,12 +22,12 @@ uv run --locked conductor-main
 
 The app opens at [http://127.0.0.1:7860/](http://127.0.0.1:7860/).
 
-Conductor Main installs Conductor Core v0.15.0 from the immutable commit below,
+Conductor Main installs Conductor Core v0.16.2 from the immutable commit below,
 never from a sibling checkout or mutable branch:
 
 ```text
 https://github.com/laceyp99/conductor-core.git
-92d8964f051dd74e185a90f8f76a1f3016bcb4c4
+45f5161ce4317bc63cbda65fa92c0176980b102a
 ```
 
 To bind to a specific network interface and port:

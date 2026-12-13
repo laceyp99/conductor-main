@@ -897,6 +897,19 @@ def save_prompts(loop_gen_text):
     )
 
 
+def report_generation_outcome(future):
+    """Log a finished provider call, even when the UI already stopped waiting.
+
+    Runs on the worker thread, so the cost or failure of a call the user
+    detached from (Stop Waiting, a History load) is still recorded.
+    """
+    exc = future.exception()
+    if exc is not None:
+        logger.warning("Generation failed: %s", exc)
+    else:
+        print(f"Total cost: {future.result().cost}")
+
+
 def run_loop(
     key,
     scale,
@@ -1011,6 +1024,7 @@ def run_loop(
         # Core emits progress events synchronously inside generate(), so this None
         # always lands after the last event and wakes the loop as soon as it is done.
         future.add_done_callback(lambda _: progress_events.put(None))
+        future.add_done_callback(report_generation_outcome)
         try:
             # Yield at least every 0.5 s so Gradio can interrupt the wait.
             while True:
@@ -1045,7 +1059,6 @@ def run_loop(
             # provider request may still complete and incur cost in the background.
             executor.shutdown(wait=False)
 
-        print(f"Total cost: {result.cost}")
         visualization = visualize_midi_plotly(MidiFile(result.midi_path))
         warnings = list(result.warnings)
         render_audio = rerender_available(soundfont_choice, result.midi_path)
@@ -1260,9 +1273,10 @@ def select_history_item(
     Re-render, because a re-render started mid-load would still read the
     previous generation ID. The second yields load_history_item's outputs,
     then the History status and the cleared generation_running flag. It hides
-    Stop Waiting again in case a generation update arrived in between.
+    Stop Waiting again in case a generation update arrived in between. If a
+    Generate claimed the view during the load, the loaded result is dropped.
     """
-    claim_view(request)
+    view = claim_view(request)
     paused = [gr.skip()] * LOAD_OUTPUT_COUNT
     paused[LOAD_RERENDER_INDEX] = gr.update(interactive=False)
     yield (
@@ -1272,7 +1286,15 @@ def select_history_item(
         gr.skip(),
         gr.skip(),
     )
-    loaded = load_history_item(gen_id)
+    try:
+        loaded = load_history_item(gen_id)
+    except Exception as exc:
+        # Unreadable metadata must not leave the paused view stuck.
+        logger.warning("Could not load generation %s: %s", gen_id, exc)
+        loaded = unloaded_view(f"Could not load generation {gen_id}: {exc}")
+    # A Generate clicked during the load owns the view now; leave it alone.
+    if not owns_view(request, view):
+        return
     yield (
         gr.skip(),
         gr.skip(),
@@ -1292,6 +1314,20 @@ LOAD_GENERATION_ID_INDEX = 5
 LOAD_RERENDER_INDEX = 6
 
 
+def unloaded_view(status, soundfont=None):
+    """Build load_history_item's outputs for a generation that did not load."""
+    return (
+        None,
+        None,
+        get_soundfont_dropdown_update(soundfont),
+        empty_piano_roll(),
+        status,
+        None,
+        get_rerender_button_update(soundfont, None),
+        *(gr.update() for _ in range(12)),
+    )
+
+
 def load_history_item(gen_id):
     """Load a history item into the main view.
 
@@ -1304,44 +1340,16 @@ def load_history_item(gen_id):
                temperature_update, thinking_update, effort_update,
                requested_temperature, requested_effort, reasoning_control, model_snapshot)
     """
-    unchanged_controls = tuple(gr.update() for _ in range(12))
     if not gen_id:
-        return (
-            None,
-            None,
-            get_soundfont_dropdown_update(),
-            empty_piano_roll(),
-            "No generation selected",
-            None,
-            get_rerender_button_update(),
-            *unchanged_controls,
-        )
+        return unloaded_view("No generation selected")
 
     gen = get_generation(gen_id)
     if not gen:
-        return (
-            None,
-            None,
-            get_soundfont_dropdown_update(),
-            empty_piano_roll(),
-            f"Generation {gen_id} not found",
-            None,
-            get_rerender_button_update(),
-            *unchanged_controls,
-        )
+        return unloaded_view(f"Generation {gen_id} not found")
 
     # Check if files exist
     if not Path(gen.midi_path).exists():
-        return (
-            None,
-            None,
-            get_soundfont_dropdown_update(gen.soundfont),
-            empty_piano_roll(),
-            f"MIDI file not found: {gen.midi_path}",
-            None,
-            get_rerender_button_update(gen.soundfont, None),
-            *unchanged_controls,
-        )
+        return unloaded_view(f"MIDI file not found: {gen.midi_path}", gen.soundfont)
 
     warnings = []
     saved_soundfont = gen.soundfont

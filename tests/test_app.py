@@ -1785,6 +1785,17 @@ def test_stop_waiting_and_history_loads_take_over_the_view():
     assert not app.owns_view(browser, generation)
 
 
+def test_history_load_stays_off_screen_once_generate_takes_over(monkeypatch):
+    browser = SimpleNamespace(session_hash="session")
+    monkeypatch.setattr(app, "load_history_item", lambda gen_id: ("loaded",) * 19)
+    load = app.select_history_item("gen_1", generation_running=True, request=browser)
+
+    next(load)
+    app.claim_view(browser)  # Generate clicked while the loop loads
+
+    assert next(load, "no update") == "no update"
+
+
 def test_rerender_current_audio_reports_and_logs_core_rendering_error(
     monkeypatch, caplog, saved_audio_generation
 ):

@@ -18,7 +18,7 @@ When a change touches callbacks or layout, also check these in a browser with a 
 
 - Start **Re-render Audio**, then load another loop from History. The loaded loop's MIDI, audio, and SoundFont stay on screen after the render finishes.
 - Click **Generate Loop**, then load another loop during the provider call and again while audio renders. The loaded loop stays on screen and highlighted, Re-render stays enabled, and History status says the new loop is still finishing.
-- Select another loop, then click **Re-render Audio** right away. The button is disabled from the click until the loop loads, so nothing re-renders until then.
+- Select another loop, then click **Re-render Audio** right away. Nothing re-renders until the loop loads, and the render goes to the loop on screen.
 - Select one loop, then another before the first finishes loading. The view ends on the highlighted loop.
 
 The package entry point is `conductor_main.app:main`. UI-specific visualization lives in `conductor_main.visualization`; reusable generation behavior belongs in `conductor-core`.

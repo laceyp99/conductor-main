@@ -308,6 +308,9 @@ def test_run_loop_shows_midi_before_rendering_and_saves_audio(monkeypatch):
     assert midi_shown[1] is None
     assert midi_shown[3] == "Rendering audio..."
     assert midi_shown[4] == {"visible": False}
+    # Still running while audio renders, so a history load can say so.
+    assert midi_shown[6] is True
+    assert final[6] is False
 
     saved = app.get_generation(generation_id)
     assert final[0] == final[2] == final[5] == "skip"
@@ -1820,7 +1823,7 @@ def test_rerender_commit_failure_keeps_current_audio(
 
     loaded = app.load_history_item(gen.id)
     assert loaded[1] == gen.audio_path
-    assert app.loaded_history_status(gen.id) == "Loaded generation."
+    assert app.loaded_history_status(gen.id) == ("Loaded generation.", False)
 
     # A failed commit does not block the next re-render.
     monkeypatch.setattr(core_storage.os, "replace", replace)
@@ -2457,12 +2460,12 @@ def test_history_sidebar_uses_one_selector_and_confirmed_delete():
     assert components[confirmation_id]["type"] == "row"
     assert components[actions_id]["props"]["visible"] is True
     assert components[confirmation_id]["props"]["visible"] is False
-    assert dependencies["hide_delete_confirmation"]["outputs"] == [
+    assert dependencies["start_history_load"]["outputs"][:2] == [
         actions_id,
         confirmation_id,
     ]
     # Only user selection starts the load chain, not delete/refresh/toggle updates.
-    selection = dependencies["hide_delete_confirmation"]
+    selection = dependencies["start_history_load"]
     assert selection["targets"] == [(selector, "input")]
     assert dependencies["load_history_item"]["trigger_after"] == selection["id"]
     assert dependencies["toggle_history_sidebar"]["outputs"][3:6] == [
@@ -2520,6 +2523,48 @@ def test_rerender_reads_the_active_generation_not_the_shown_midi():
         "dropdown",
         "state",
     ]
+
+
+def test_newest_action_cancels_late_view_updates():
+    demo = app.create_demo(playback_status=(True, None))
+    dependencies = demo.config["dependencies"]
+    by_name = {dependency["api_name"]: dependency for dependency in dependencies}
+    generate = by_name["run_loop"]["id"]
+    rerender = by_name["rerender_current_audio"]["id"]
+
+    def cancelled_by(trigger):
+        return {
+            cancelled
+            for dependency in dependencies
+            if dependency["targets"] == trigger
+            for cancelled in dependency["cancels"]
+        }
+
+    # Gradio sends cancels from the browser, so only the wiring is testable here.
+    assert cancelled_by(by_name["start_history_load"]["targets"]) == {
+        generate,
+        rerender,
+    }
+    assert cancelled_by(by_name["run_loop"]["targets"]) == {rerender}
+    # A selection made while a load is pending runs afterwards instead of being
+    # dropped, so the view ends on the highlighted loop.
+    assert {
+        by_name[name]["trigger_mode"]
+        for name in ("start_history_load", "load_history_item", "loaded_history_status")
+    } == {"always_last"}
+
+
+def test_history_load_points_to_a_generation_it_detached():
+    assert app.loaded_history_status("gen_1", generation_running=True) == (
+        "Loaded generation. Your new loop is still finishing. "
+        "Click Refresh to find it in History.",
+        False,
+    )
+    assert app.loaded_history_status("gen_1", generation_running=False) == (
+        "Loaded generation.",
+        False,
+    )
+    assert app.start_history_load()[2] == app.gr.update(visible=False)
 
 
 def test_history_load_callback_updates_all_parameter_controls_once():

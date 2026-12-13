@@ -77,6 +77,8 @@ Deleting the override file returns the app to Core's packaged prompt.
 
 Generation runs in a background thread so Gradio can continue yielding status updates. **Stop Waiting** detaches the UI from the current wait, but it cannot cancel a provider request already in flight. It is hidden once the MIDI appears, since the provider call is over by then. The provider may still finish and incur cost after the UI stops displaying progress. A generation that finishes after you stop waiting is saved without audio; load it from History and click Re-render Audio to add it.
 
+Loading a loop from History while a generation is running works the same way: the loaded loop takes over the screen, and the generation is still saved without audio but isn't shown. If its MIDI was already on screen, its audio also finishes rendering and is saved. The History status says the new loop is still finishing; click **Refresh** to find it.
+
 ```mermaid
 flowchart TD
     Start[Generate Loop] --> Request[Provider request begins]

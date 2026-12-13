@@ -58,7 +58,9 @@ Use **Refresh SoundFonts** after adding a SoundFont while the app is running. Se
 
 If the audio toolchain is unavailable, MIDI generation still succeeds. The app shows the setup problem and leaves playback empty.
 
-Re-rendering saved audio uses Core's staged commit so a failed render or a confirmed rollback preserves the previous audio and SoundFont metadata. Each successful re-render is saved under a new timestamped name, such as `loop-20261120_153012_123456.mp3`, so the player loads the new file instead of a cached copy. Core removes the replaced file after recording the new one; on Windows, a file still held open is removed on the next re-render instead. Errors appear in the UI.
+Re-rendering saved audio uses Core's staged commit so a failed render or a confirmed rollback preserves the previous audio and SoundFont metadata. Each successful re-render is saved under a new timestamped name, such as `loop-20261120_153012_123456.mp3`, so the player loads the new file instead of a cached copy. Core removes the replaced file after recording the new one; on Windows, a file still held open is removed on the next re-render instead. Errors appear in the **Status** box and the terminal running the app.
+
+A re-render saves only to the loop it started on. If you load another loop from History or click **Generate Loop** before it finishes, it still saves, but the screen keeps showing the newer loop. Load the original loop again to hear the result. A failure in that case is reported only in the terminal.
 
 If both the commit and its cleanup fail, Core leaves the saved audio and metadata untouched. The app keeps playing the current audio and SoundFont and shows "Re-render could not be saved" with the cause in the **Status** box. Re-rendering stays available; Core removes the leftover MP3 on the next successful re-render.
 

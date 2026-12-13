@@ -14,6 +14,13 @@ uv build
 
 The tests cover callback adaptation, model controls, SoundFont behavior, history UI behavior, and the package import boundary. They do not make live provider calls or require the external audio toolchain.
 
+When a change touches callbacks or layout, also check these in a browser with a slow provider or SoundFont, since the tests cannot run Gradio's browser-side cancels:
+
+- Start **Re-render Audio**, then load another loop from History. The loaded loop's MIDI, audio, and SoundFont stay on screen after the render finishes.
+- Click **Generate Loop**, then load another loop during the provider call and again while audio renders. The loaded loop stays on screen, and History status says the new loop is still finishing.
+- Click **Re-render Audio** right after selecting another loop. Only that loop's saved audio changes.
+- Select one loop, then another before the first finishes loading. The view ends on the highlighted loop.
+
 The package entry point is `conductor_main.app:main`. UI-specific visualization lives in `conductor_main.visualization`; reusable generation behavior belongs in `conductor-core`.
 
 ## Troubleshooting Common Problems

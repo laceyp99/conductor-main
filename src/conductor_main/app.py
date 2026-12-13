@@ -899,10 +899,12 @@ def run_loop(
 
     Yields:
          tuple: (file_path, audio_path, visualization, status_message, stop_button_update,
-             generation_id) - intermediate yields show progress and keep the
-             stop-waiting control visible. Once Core returns, one yield shows the MIDI
-             and piano roll and hides the control; when audio is available, a last
-             yield adds the rendered audio.
+             generation_id, generation_running) - intermediate yields show progress
+             and keep the stop-waiting control visible. Once Core returns, one yield
+             shows the MIDI and piano roll and hides the control; when audio is
+             available, a last yield adds the rendered audio. generation_running
+             stays True until the last yield, so a history load can say the
+             generation is still finishing.
     """
     try:
         selected_soundfont = get_selected_soundfont(soundfont_choice)
@@ -951,6 +953,7 @@ def run_loop(
             "Working on it...",
             gr.update(visible=True),
             None,
+            True,
         )
 
         # Run the synchronous Core engine in a background thread so the UI can stop waiting.
@@ -982,6 +985,7 @@ def run_loop(
                     status_message,
                     gr.update(visible=True),
                     None,
+                    True,
                 )
 
             # Get the result (will raise exception if the API call failed)
@@ -1011,6 +1015,7 @@ def run_loop(
             "\n".join([*warnings, "Rendering audio..."] if render_audio else warnings),
             gr.update(visible=False),
             result.generation_id,
+            render_audio,
         )
         if not render_audio:
             return
@@ -1035,6 +1040,7 @@ def run_loop(
             "\n".join(warnings),
             gr.skip(),
             gr.skip(),
+            False,
         )
 
     except Exception as e:
@@ -1046,6 +1052,7 @@ def run_loop(
             str(e),
             gr.update(visible=False),
             None,
+            False,
         )
 
 
@@ -1111,8 +1118,20 @@ def get_history_choices():
     return choices
 
 
-def loaded_history_status(gen_id):
-    return "Loaded generation." if gen_id else "Generation was not loaded."
+GENERATION_STILL_FINISHING = (
+    "Your new loop is still finishing. Click Refresh to find it in History."
+)
+
+
+def loaded_history_status(gen_id, generation_running=False):
+    """Report the load, and point to a generation the load detached from the view.
+
+    Returns (status, generation_running); loading always ends the old wait.
+    """
+    status = "Loaded generation." if gen_id else "Generation was not loaded."
+    if generation_running:
+        status = f"{status} {GENERATION_STILL_FINISHING}"
+    return status, False
 
 
 def show_delete_confirmation(gen_id):
@@ -1132,6 +1151,15 @@ def show_delete_confirmation(gen_id):
 
 def hide_delete_confirmation():
     return gr.update(visible=True), gr.update(visible=False)
+
+
+def start_history_load():
+    """Close a pending delete and hide Stop Waiting before a history load.
+
+    The event that calls this also cancels a running generation or re-render,
+    so their late results cannot change the loop being loaded.
+    """
+    return *hide_delete_confirmation(), gr.update(visible=False)
 
 
 def cancel_delete_confirmation():
@@ -1312,6 +1340,8 @@ def create_demo(playback_status=None):
         # State for sidebar visibility
         sidebar_visible = gr.State(value=False)
         current_generation_id = gr.State(value=None)
+        # True from Generate until run_loop's last yield; see loaded_history_status.
+        generation_running = gr.State(value=False)
 
         # Header with title centered on the original full-width layout
         with gr.Row(elem_classes=["app-header"]):
@@ -1538,8 +1568,16 @@ def create_demo(playback_status=None):
                         outputs=advanced_settings,
                         show_progress="hidden",
                     )
+                    rerender_event = rerender_button.click(
+                        rerender_current_audio,
+                        # The active generation ID, not the on-screen MIDI, picks
+                        # what to render; see rerender_current_audio.
+                        inputs=[soundfont_input, current_generation_id],
+                        outputs=[audio_output, error_message],
+                    )
                     # When the user clicks the button, run the loop generation function based on the current inputs.
                     # Capture the event so the stop-waiting button can detach the UI from the in-flight request.
+                    # The newest action owns the view, so Generate cancels a re-render's late update.
                     gen_event = prog_button.click(
                         run_loop,
                         inputs=[
@@ -1564,7 +1602,9 @@ def create_demo(playback_status=None):
                             error_message,
                             stop_waiting_button,
                             current_generation_id,
+                            generation_running,
                         ],
+                        cancels=[rerender_event],
                     )
                     # Stop Waiting detaches the UI from the API response wait and hides itself.
                     stop_waiting_button.click(
@@ -1575,6 +1615,7 @@ def create_demo(playback_status=None):
                             "Stopped waiting. The provider request may still finish in the background.",
                             gr.update(visible=False),
                             None,
+                            False,
                         ),
                         outputs=[
                             prog_output,
@@ -1583,19 +1624,13 @@ def create_demo(playback_status=None):
                             error_message,
                             stop_waiting_button,
                             current_generation_id,
+                            generation_running,
                         ],
                         cancels=[gen_event],
                     ).then(
                         get_rerender_button_update,
                         inputs=[soundfont_input, prog_output],
                         outputs=[rerender_button],
-                    )
-                    rerender_button.click(
-                        rerender_current_audio,
-                        # The active generation ID, not the on-screen MIDI, picks
-                        # what to render; see rerender_current_audio.
-                        inputs=[soundfont_input, current_generation_id],
-                        outputs=[audio_output, error_message],
                     )
                     refresh_soundfonts_button.click(
                         refresh_soundfont_controls,
@@ -1672,10 +1707,17 @@ def create_demo(playback_status=None):
         history_toggle_event.then(fn=None, js=PIANO_ROLL_RESIZE_JS, queue=False)
 
         # .input fires only on user selection, not on programmatic list updates.
+        # The newest action owns the view: loading cancels a running generation or
+        # re-render so its late result cannot change the loop being loaded. Like
+        # Stop Waiting, the work itself still finishes and saves. always_last on
+        # each step runs a selection made while a load is pending instead of
+        # dropping it, so the view always ends on the highlighted loop.
         history_list.input(
-            hide_delete_confirmation,
-            outputs=[history_actions, delete_confirmation],
+            start_history_load,
+            outputs=[history_actions, delete_confirmation, stop_waiting_button],
             show_progress="hidden",
+            cancels=[gen_event, rerender_event],
+            trigger_mode="always_last",
         ).then(
             load_history_item,
             inputs=[history_list],
@@ -1702,11 +1744,13 @@ def create_demo(playback_status=None):
             ],
             show_progress="minimal",
             show_progress_on=history_heading,
+            trigger_mode="always_last",
         ).then(
             loaded_history_status,
-            inputs=[current_generation_id],
-            outputs=[history_status],
+            inputs=[current_generation_id, generation_running],
+            outputs=[history_status, generation_running],
             show_progress="hidden",
+            trigger_mode="always_last",
         )
 
         delete_btn.click(

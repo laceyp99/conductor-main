@@ -2564,7 +2564,10 @@ def test_history_load_points_to_a_generation_it_detached():
         "Loaded generation.",
         False,
     )
-    assert app.start_history_load()[2] == app.gr.update(visible=False)
+    assert app.start_history_load()[2:] == (
+        app.gr.update(visible=False),
+        app.gr.update(interactive=False),
+    )
 
 
 def test_history_load_callback_updates_all_parameter_controls_once():

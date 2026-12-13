@@ -1154,12 +1154,18 @@ def hide_delete_confirmation():
 
 
 def start_history_load():
-    """Close a pending delete and hide Stop Waiting before a history load.
+    """Close a pending delete, hide Stop Waiting, and pause Re-render for a load.
 
     The event that calls this also cancels a running generation or re-render,
-    so their late results cannot change the loop being loaded.
+    so their late results cannot change the loop being loaded. Re-render stays
+    disabled until load_history_item re-enables it, because a re-render started
+    mid-load would still read the previous generation ID.
     """
-    return *hide_delete_confirmation(), gr.update(visible=False)
+    return (
+        *hide_delete_confirmation(),
+        gr.update(visible=False),
+        gr.update(interactive=False),
+    )
 
 
 def cancel_delete_confirmation():
@@ -1714,7 +1720,12 @@ def create_demo(playback_status=None):
         # dropping it, so the view always ends on the highlighted loop.
         history_list.input(
             start_history_load,
-            outputs=[history_actions, delete_confirmation, stop_waiting_button],
+            outputs=[
+                history_actions,
+                delete_confirmation,
+                stop_waiting_button,
+                rerender_button,
+            ],
             show_progress="hidden",
             cancels=[gen_event, rerender_event],
             trigger_mode="always_last",

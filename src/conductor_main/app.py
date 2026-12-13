@@ -793,6 +793,19 @@ def owns_view(request, token):
     return request is None or current_view_owner(request) is token
 
 
+def no_change(output_count):
+    """Return an update that leaves every output as it is.
+
+    When a generator ends, Gradio sends its last yield to the browser again. A
+    generator that lost the view yields this before returning, so that repeat
+    cannot bring back an update the newer action has replaced.
+    """
+    return (gr.skip(),) * output_count
+
+
+RUN_LOOP_OUTPUT_COUNT = 9
+
+
 def rerender_current_audio(
     soundfont_choice, generation_id, request: gr.Request | None = None
 ):
@@ -1037,6 +1050,7 @@ def run_loop(
                         break
                     status_message = progress_event.message
                 if not owns_view(gr_request, view):
+                    yield no_change(RUN_LOOP_OUTPUT_COUNT)
                     return
                 # The first yield already cleared the plot; don't resend it.
                 yield (
@@ -1069,6 +1083,7 @@ def run_loop(
             )
 
         if not owns_view(gr_request, view):
+            yield no_change(RUN_LOOP_OUTPUT_COUNT)
             return
         # Show the saved MIDI before rendering audio. Stop Waiting is hidden from
         # here on because its handler would clear this generation from the screen.
@@ -1102,6 +1117,7 @@ def run_loop(
             warnings.append(f"Audio rendering failed. {exc}")
 
         if not owns_view(gr_request, view):
+            yield no_change(RUN_LOOP_OUTPUT_COUNT)
             return
         # Leave the MIDI, piano roll, and generation ID as they are.
         yield (
@@ -1118,6 +1134,7 @@ def run_loop(
     except Exception as e:
         if not owns_view(gr_request, view):
             logger.warning("Generation failed after the view moved on: %s", e)
+            yield no_change(RUN_LOOP_OUTPUT_COUNT)
             return
         # Catch any exception and yield the error message, hide the stop-waiting button.
         yield (
@@ -1264,8 +1281,8 @@ def select_history_item(
     """Load a History selection as one event: pause the view, then load.
 
     Claims the view, so a running generation or re-render stops updating the
-    screen; the event also cancels them to clear their loading indicators. It
-    must stay one event: when that cancel lands, Gradio can close the
+    screen; the event also cancels a re-render to clear its loading indicator.
+    It must stay one event: when that cancel lands, Gradio can close the
     browser's event stream, and a follow-up step started in that moment never
     receives its result.
 
@@ -1294,6 +1311,7 @@ def select_history_item(
         loaded = unloaded_view(f"Could not load generation {gen_id}: {exc}")
     # A Generate clicked during the load owns the view now; leave it alone.
     if not owns_view(request, view):
+        yield no_change(LOAD_OUTPUT_COUNT + 5)
         return
     yield (
         gr.skip(),
@@ -1858,12 +1876,15 @@ def create_demo(playback_status=None):
         # Browser-only, so it adds no server step that a cancel could race.
         history_list.input(fn=None, js=PAUSE_RERENDER_JS, queue=False)
         # .input fires only on user selection, not on programmatic list updates.
-        # The newest action owns the view: loading cancels a running generation or
-        # re-render so its late result cannot change the loop being loaded. Like
-        # Stop Waiting, the work itself still finishes and saves. always_last
-        # runs a selection made while a load is pending instead of dropping it,
-        # so the view always ends on the highlighted loop. Keep this one event
-        # with no .then steps; see select_history_item.
+        # The newest action owns the view (see claim_view), so a running
+        # generation or re-render cannot change the loop being loaded; the work
+        # itself still finishes and saves. Gradio sends this event's cancels only
+        # after the load finishes and cancels by function, so cancelling Generate
+        # would also stop one clicked during the load. Only Re-render, which is
+        # disabled for the whole load, is cancelled, to clear its indicator.
+        # always_last runs a selection made while a load is pending instead of
+        # dropping it, so the view always ends on the highlighted loop. Keep this
+        # one event with no .then steps; see select_history_item.
         history_list.input(
             select_history_item,
             inputs=[history_list, generation_running],
@@ -1895,7 +1916,7 @@ def create_demo(playback_status=None):
             ],
             show_progress="minimal",
             show_progress_on=history_heading,
-            cancels=[gen_event, rerender_event],
+            cancels=[rerender_event],
             trigger_mode="always_last",
         )
 

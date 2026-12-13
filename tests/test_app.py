@@ -335,7 +335,9 @@ def test_run_loop_goes_quiet_once_a_newer_action_owns_the_view(monkeypatch):
     outputs = _run_saved_generation(monkeypatch, render, gr_request=browser)
 
     # The loaded loop keeps the screen, but the audio still saves to its own loop.
-    midi_shown = outputs[-1]
+    # Gradio resends a generator's last update when it ends, so it must be a no-op.
+    *_, midi_shown, last = outputs
+    assert last == app.no_change(len(midi_shown))
     assert midi_shown[3] == "Rendering audio..."
     saved = app.get_generation(midi_shown[5])
     assert Path(saved.audio_path).read_bytes() == b"rendered"
@@ -1790,10 +1792,11 @@ def test_history_load_stays_off_screen_once_generate_takes_over(monkeypatch):
     monkeypatch.setattr(app, "load_history_item", lambda gen_id: ("loaded",) * 19)
     load = app.select_history_item("gen_1", generation_running=True, request=browser)
 
-    next(load)
+    paused = next(load)
     app.claim_view(browser)  # Generate clicked while the loop loads
 
-    assert next(load, "no update") == "no update"
+    # Gradio resends a generator's last update when it ends, so it must be a no-op.
+    assert list(load) == [app.no_change(len(paused))]
 
 
 def test_rerender_current_audio_reports_and_logs_core_rendering_error(
@@ -2604,10 +2607,10 @@ def test_newest_action_cancels_late_view_updates():
         }
 
     # Gradio sends cancels from the browser, so only the wiring is testable here.
-    assert cancelled_by(by_name["select_history_item"]["targets"]) == {
-        generate,
-        rerender,
-    }
+    # A load never cancels Generate: the cancel goes out when the load ends and
+    # would stop a Generate clicked during the load.
+    assert cancelled_by(by_name["select_history_item"]["targets"]) == {rerender}
+    assert generate in cancelled_by(by_name["stop_waiting"]["targets"])
     assert cancelled_by(by_name["run_loop"]["targets"]) == {rerender}
     # A selection made while a load is pending runs afterwards instead of being
     # dropped, so the view ends on the highlighted loop.

@@ -49,6 +49,8 @@ from conductor_main.visualization import (
     visualize_midi_plotly,
 )
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_PROVIDER = "Google"
 DEFAULT_TEMPERATURE = 0.1
 CONDUCTOR_APP_DIRNAME = "main"
@@ -765,78 +767,52 @@ def render_saved_audio(midi_path, soundfont, generation_id):
         return stage.commit(soundfont=soundfont).audio_path
 
 
-def rerender_current_audio(
-    midi_path,
-    soundfont_choice,
-    saved_soundfont,
-    generation_id,
-    current_audio_path,
-):
-    """Re-render the current MIDI file with the selected SoundFont on demand."""
-    if not midi_path or not generation_id:
-        return (
-            current_audio_path,
-            "No saved generation to re-render.",
-            saved_soundfont,
-            current_audio_path,
-        )
+def rerender_current_audio(soundfont_choice, generation_id):
+    """Re-render the active generation's saved MIDI with the selected SoundFont.
 
-    if not Path(midi_path).exists():
-        return (
-            current_audio_path,
-            f"MIDI file not found: {midi_path}",
-            saved_soundfont,
-            current_audio_path,
-        )
+    Reads the MIDI path, SoundFont, and audio from the saved generation instead
+    of the on-screen files: Gradio captures component values at click time but
+    State when the callback starts, so a load in between could otherwise render
+    one generation's MIDI into another. Returns (audio, status); audio is
+    gr.skip() unless a new render was saved, so a failure never replaces the
+    player with an older snapshot.
+    """
+    gen = get_generation(generation_id) if generation_id else None
+    if gen is None:
+        return gr.skip(), "No saved generation to re-render."
+
+    if not Path(gen.midi_path).exists():
+        return gr.skip(), f"MIDI file not found: {gen.midi_path}"
 
     selected_soundfont = get_selected_soundfont(soundfont_choice)
     if not selected_soundfont:
-        return (
-            current_audio_path,
-            get_soundfont_status_message(soundfont_choice),
-            saved_soundfont,
-            current_audio_path,
-        )
+        return gr.skip(), get_soundfont_status_message(soundfont_choice)
 
     if (
-        saved_soundfont == selected_soundfont
-        and current_audio_path
-        and Path(current_audio_path).exists()
+        gen.soundfont == selected_soundfont
+        and gen.audio_path
+        and Path(gen.audio_path).exists()
     ):
-        return (
-            current_audio_path,
-            f"Audio already rendered with {selected_soundfont}.",
-            saved_soundfont,
-            current_audio_path,
-        )
+        return gr.skip(), f"Audio already rendered with {selected_soundfont}."
 
     try:
         persisted_audio_path = render_saved_audio(
-            midi_path, selected_soundfont, generation_id
+            gen.midi_path, selected_soundfont, gen.id
         )
     except AudioCommitRecoveryError as exc:
         # Core left the saved audio and metadata unchanged, so keep playing it.
+        logger.warning("Re-render of %s could not be saved: %s", gen.id, exc)
         return (
-            current_audio_path,
+            gr.skip(),
             f"Re-render could not be saved ({exc.commit_error}). "
             "Kept the current audio.",
-            saved_soundfont,
-            current_audio_path,
         )
     except AUDIO_RENDER_ERRORS as exc:
-        return (
-            current_audio_path,
-            str(exc),
-            saved_soundfont,
-            current_audio_path,
-        )
+        # Log as well: the status is dropped if the user loads another loop first.
+        logger.warning("Re-render of %s failed: %s", gen.id, exc)
+        return gr.skip(), str(exc)
 
-    return (
-        persisted_audio_path,
-        f"Rendered audio with {selected_soundfont}.",
-        selected_soundfont,
-        persisted_audio_path,
-    )
+    return persisted_audio_path, f"Rendered audio with {selected_soundfont}."
 
 
 def load_app_prompt_override():
@@ -923,11 +899,10 @@ def run_loop(
 
     Yields:
          tuple: (file_path, audio_path, visualization, status_message, stop_button_update,
-             generation_id, saved_soundfont, current_audio_path) - intermediate yields
-             show progress and keep the stop-waiting control visible. Once Core
-             returns, one yield shows the MIDI and piano roll and hides the control;
-             when audio is available, a last yield adds the rendered audio and its
-             saved SoundFont.
+             generation_id) - intermediate yields show progress and keep the
+             stop-waiting control visible. Once Core returns, one yield shows the MIDI
+             and piano roll and hides the control; when audio is available, a last
+             yield adds the rendered audio.
     """
     try:
         selected_soundfont = get_selected_soundfont(soundfont_choice)
@@ -976,8 +951,6 @@ def run_loop(
             "Working on it...",
             gr.update(visible=True),
             None,
-            None,
-            None,
         )
 
         # Run the synchronous Core engine in a background thread so the UI can stop waiting.
@@ -1009,8 +982,6 @@ def run_loop(
                     status_message,
                     gr.update(visible=True),
                     None,
-                    None,
-                    None,
                 )
 
             # Get the result (will raise exception if the API call failed)
@@ -1040,21 +1011,20 @@ def run_loop(
             "\n".join([*warnings, "Rendering audio..."] if render_audio else warnings),
             gr.update(visible=False),
             result.generation_id,
-            None,
-            None,
         )
         if not render_audio:
             return
 
-        audio_path = saved_soundfont = None
+        audio_path = None
         try:
             audio_path = render_saved_audio(
                 result.midi_path, selected_soundfont, result.generation_id
             )
-            saved_soundfont = selected_soundfont
         # Audio is optional: any render failure is a warning, so the outer handler
-        # never clears the MIDI that is already on screen.
+        # never clears the MIDI that is already on screen. Log it as well: the
+        # status is dropped if the user loads another loop first.
         except Exception as exc:
+            logger.warning("Audio for %s failed: %s", result.generation_id, exc)
             warnings.append(f"Audio rendering failed. {exc}")
 
         # Leave the MIDI, piano roll, and generation ID as they are.
@@ -1065,8 +1035,6 @@ def run_loop(
             "\n".join(warnings),
             gr.skip(),
             gr.skip(),
-            saved_soundfont,
-            audio_path,
         )
 
     except Exception as e:
@@ -1077,8 +1045,6 @@ def run_loop(
             empty_piano_roll(),
             str(e),
             gr.update(visible=False),
-            None,
-            None,
             None,
         )
 
@@ -1180,8 +1146,7 @@ def load_history_item(gen_id):
 
     Returns:
         tuple: (midi_path, audio_path, soundfont_update, visualization, status_message,
-               generation_id, saved_soundfont, current_audio_path, rerender_update,
-               key_update, scale_update, description_update, provider_update, model_update,
+               generation_id, rerender_update, key_update, scale_update, description_update, provider_update, model_update,
                temperature_update, thinking_update, effort_update,
                requested_temperature, requested_effort, reasoning_control, model_snapshot)
     """
@@ -1193,8 +1158,6 @@ def load_history_item(gen_id):
             get_soundfont_dropdown_update(),
             empty_piano_roll(),
             "No generation selected",
-            None,
-            None,
             None,
             get_rerender_button_update(),
             *unchanged_controls,
@@ -1209,8 +1172,6 @@ def load_history_item(gen_id):
             empty_piano_roll(),
             f"Generation {gen_id} not found",
             None,
-            None,
-            None,
             get_rerender_button_update(),
             *unchanged_controls,
         )
@@ -1223,8 +1184,6 @@ def load_history_item(gen_id):
             get_soundfont_dropdown_update(gen.soundfont),
             empty_piano_roll(),
             f"MIDI file not found: {gen.midi_path}",
-            None,
-            None,
             None,
             get_rerender_button_update(gen.soundfont, None),
             *unchanged_controls,
@@ -1268,8 +1227,6 @@ def load_history_item(gen_id):
         visualization,
         " ".join(warnings),
         gen.id,
-        saved_soundfont,
-        audio_path,
         get_rerender_button_update(saved_soundfont, gen.midi_path),
         *control_updates.as_tuple(),
     )
@@ -1280,8 +1237,6 @@ def delete_history_item(
     current_generation_id=None,
     soundfont_choice=None,
     midi_path=None,
-    current_saved_soundfont=None,
-    current_audio_path=None,
 ):
     """Delete a confirmed item and clear loaded artifacts only if it was active."""
     if not gen_id:
@@ -1293,9 +1248,7 @@ def delete_history_item(
             gr.update(),
             gr.update(),
             gr.update(),
-            current_generation_id,
-            current_saved_soundfont,
-            current_audio_path,
+            gr.skip(),
             get_rerender_button_update(soundfont_choice, midi_path),
         )
 
@@ -1310,9 +1263,7 @@ def delete_history_item(
         None if deleted_active else gr.update(),
         None if deleted_active else gr.update(),
         empty_piano_roll() if deleted_active else gr.update(),
-        None if deleted_active else current_generation_id,
-        None if deleted_active else current_saved_soundfont,
-        None if deleted_active else current_audio_path,
+        None if deleted_active else gr.skip(),
         get_rerender_button_update(
             soundfont_choice, None if deleted_active else midi_path
         ),
@@ -1361,8 +1312,6 @@ def create_demo(playback_status=None):
         # State for sidebar visibility
         sidebar_visible = gr.State(value=False)
         current_generation_id = gr.State(value=None)
-        current_saved_soundfont = gr.State(value=None)
-        current_audio_path = gr.State(value=None)
 
         # Header with title centered on the original full-width layout
         with gr.Row(elem_classes=["app-header"]):
@@ -1615,8 +1564,6 @@ def create_demo(playback_status=None):
                             error_message,
                             stop_waiting_button,
                             current_generation_id,
-                            current_saved_soundfont,
-                            current_audio_path,
                         ],
                     )
                     # Stop Waiting detaches the UI from the API response wait and hides itself.
@@ -1628,8 +1575,6 @@ def create_demo(playback_status=None):
                             "Stopped waiting. The provider request may still finish in the background.",
                             gr.update(visible=False),
                             None,
-                            None,
-                            None,
                         ),
                         outputs=[
                             prog_output,
@@ -1638,8 +1583,6 @@ def create_demo(playback_status=None):
                             error_message,
                             stop_waiting_button,
                             current_generation_id,
-                            current_saved_soundfont,
-                            current_audio_path,
                         ],
                         cancels=[gen_event],
                     ).then(
@@ -1649,19 +1592,10 @@ def create_demo(playback_status=None):
                     )
                     rerender_button.click(
                         rerender_current_audio,
-                        inputs=[
-                            prog_output,
-                            soundfont_input,
-                            current_saved_soundfont,
-                            current_generation_id,
-                            current_audio_path,
-                        ],
-                        outputs=[
-                            audio_output,
-                            error_message,
-                            current_saved_soundfont,
-                            current_audio_path,
-                        ],
+                        # The active generation ID, not the on-screen MIDI, picks
+                        # what to render; see rerender_current_audio.
+                        inputs=[soundfont_input, current_generation_id],
+                        outputs=[audio_output, error_message],
                     )
                     refresh_soundfonts_button.click(
                         refresh_soundfont_controls,
@@ -1752,8 +1686,6 @@ def create_demo(playback_status=None):
                 vis_output,
                 error_message,
                 current_generation_id,
-                current_saved_soundfont,
-                current_audio_path,
                 rerender_button,
                 key_input,
                 mode_input,
@@ -1795,8 +1727,6 @@ def create_demo(playback_status=None):
                 current_generation_id,
                 soundfont_input,
                 prog_output,
-                current_saved_soundfont,
-                current_audio_path,
             ],
             outputs=[
                 history_list,
@@ -1807,8 +1737,6 @@ def create_demo(playback_status=None):
                 audio_output,
                 vis_output,
                 current_generation_id,
-                current_saved_soundfont,
-                current_audio_path,
                 rerender_button,
             ],
         )

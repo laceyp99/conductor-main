@@ -2613,6 +2613,25 @@ def test_newest_action_cancels_late_view_updates():
     assert not [d["api_name"] for d in dependencies if d["trigger_after"] in involved]
 
 
+def test_history_click_disables_rerender_in_the_browser_first():
+    demo = app.create_demo(playback_status=(True, None))
+    components = {component["id"]: component for component in demo.config["components"]}
+    dependencies = demo.config["dependencies"]
+    load = next(d for d in dependencies if d["api_name"] == "select_history_item")
+    pause = next(d for d in dependencies if d["js"] == app.PAUSE_RERENDER_JS)
+
+    # The server's own disable arrives about 50 ms later; a click in between
+    # would re-render the previous loop.
+    assert pause["targets"] == load["targets"]
+    assert pause["backend_fn"] is False
+    button = next(
+        component
+        for component in components.values()
+        if component["props"].get("value") == "Re-render Audio"
+    )
+    assert f"#{button['props']['elem_id']}" in app.PAUSE_RERENDER_JS
+
+
 def test_history_load_points_to_a_generation_it_detached():
     assert app.loaded_history_status("gen_1", generation_running=True) == (
         "Loaded generation. Your new loop is still finishing. "

@@ -1438,6 +1438,19 @@ def rewind_playback():
     return gr.update(playback_position=0)
 
 
+# Runs in the browser on a History click, before the load request is sent.
+# select_history_item also disables Re-render, but that update arrives about
+# 50 ms later, and a click in between would re-render the previous loop.
+PAUSE_RERENDER_JS = """
+() => {
+    const button = document.querySelector("#rerender-button");
+    if (button) {
+        button.disabled = true;
+    }
+}
+"""
+
+
 PIANO_ROLL_RESIZE_JS = """
 () => {
     const resizePianoRoll = () => {
@@ -1617,6 +1630,7 @@ def create_demo(playback_status=None):
                             rerender_button = gr.Button(
                                 "Re-render Audio",
                                 interactive=rerender_available(default_soundfont, None),
+                                elem_id="rerender-button",
                             )
 
                     # A blank grid makes Gradio load Plotly while the page is
@@ -1833,6 +1847,8 @@ def create_demo(playback_status=None):
             ],
             cancels=[gen_event],
         )
+        # Browser-only, so it adds no server step that a cancel could race.
+        history_list.input(fn=None, js=PAUSE_RERENDER_JS, queue=False)
         # .input fires only on user selection, not on programmatic list updates.
         # The newest action owns the view: loading cancels a running generation or
         # re-render so its late result cannot change the loop being loaded. Like

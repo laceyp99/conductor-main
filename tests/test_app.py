@@ -237,7 +237,7 @@ def test_run_loop_returns_without_waiting_out_the_poll_timeout(monkeypatch, tmp_
     assert outputs[-1][5] == "fixed_id"
 
 
-def _run_saved_generation(monkeypatch, render):
+def _run_saved_generation(monkeypatch, render, gr_request=None):
     """Run run_loop against a real saved generation with audio rendering faked."""
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
     monkeypatch.setattr(app.gr, "skip", lambda: "skip")
@@ -292,6 +292,7 @@ def _run_saved_generation(monkeypatch, render):
         openai_key="",
         gemini_key="",
         claude_key="",
+        gr_request=gr_request,
     ):
         outputs.append(output)  # noqa: PERF402 - record_render reads it mid-run
     return outputs
@@ -311,12 +312,32 @@ def test_run_loop_shows_midi_before_rendering_and_saves_audio(monkeypatch):
     # Still running while audio renders, so a history load can say so.
     assert midi_shown[6] is True
     assert final[6] is False
+    # Re-render and History update only once the generation is done.
+    assert midi_shown[7:] == ("skip", "skip")
+    assert final[7] == {"interactive": True}
+    assert final[8]["value"] is None
 
     saved = app.get_generation(generation_id)
     assert final[0] == final[2] == final[5] == "skip"
     assert final[1] == saved.audio_path
     assert saved.soundfont == "custom.sf2"
     assert final[3] == ""
+    assert Path(saved.audio_path).read_bytes() == b"rendered"
+
+
+def test_run_loop_goes_quiet_once_a_newer_action_owns_the_view(monkeypatch):
+    browser = SimpleNamespace(session_hash="session")
+
+    def render(midi_path, output_path, soundfont_name):
+        app.claim_view(browser)  # A History load while the audio renders.
+        return _write_binary_file(Path(output_path), b"rendered")
+
+    outputs = _run_saved_generation(monkeypatch, render, gr_request=browser)
+
+    # The loaded loop keeps the screen, but the audio still saves to its own loop.
+    midi_shown = outputs[-1]
+    assert midi_shown[3] == "Rendering audio..."
+    saved = app.get_generation(midi_shown[5])
     assert Path(saved.audio_path).read_bytes() == b"rendered"
 
 
@@ -1731,6 +1752,39 @@ def test_rerender_current_audio_renders_the_saved_midi_of_the_active_generation(
     assert saved.soundfont == "custom.sf2"
 
 
+def test_rerender_result_is_dropped_once_a_newer_action_owns_the_view(
+    monkeypatch, saved_audio_generation
+):
+    gen = saved_audio_generation
+    browser = SimpleNamespace(session_hash="session")
+    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+
+    def render(midi_path, output_path, soundfont_name):
+        app.claim_view(browser)  # A History load or Generate mid-render.
+        return _write_binary_file(Path(output_path), b"rendered")
+
+    monkeypatch.setattr(app, "midi_to_mp3", render)
+
+    assert app.rerender_current_audio("custom.sf2", gen.id, browser) == (
+        app.gr.skip(),
+        app.gr.skip(),
+    )
+    saved = app.get_generation(gen.id)
+    assert Path(saved.audio_path).read_bytes() == b"rendered"
+
+
+def test_stop_waiting_and_history_loads_take_over_the_view():
+    browser = SimpleNamespace(session_hash="session")
+    generation = app.claim_view(browser)
+
+    app.stop_waiting(browser)
+    assert not app.owns_view(browser, generation)
+
+    generation = app.claim_view(browser)
+    next(app.select_history_item(None, request=browser))
+    assert not app.owns_view(browser, generation)
+
+
 def test_rerender_current_audio_reports_and_logs_core_rendering_error(
     monkeypatch, caplog, saved_audio_generation
 ):
@@ -2450,7 +2504,7 @@ def test_history_sidebar_uses_one_selector_and_confirmed_delete():
         for dependency in demo.config["dependencies"]
         if dependency["api_name"]
     }
-    selector = dependencies["load_history_item"]["inputs"][0]
+    selector = dependencies["select_history_item"]["inputs"][0]
 
     assert components[selector]["type"] == "radio"
     assert components[selector]["props"]["label"] == "Recent Generations"
@@ -2460,14 +2514,13 @@ def test_history_sidebar_uses_one_selector_and_confirmed_delete():
     assert components[confirmation_id]["type"] == "row"
     assert components[actions_id]["props"]["visible"] is True
     assert components[confirmation_id]["props"]["visible"] is False
-    assert dependencies["start_history_load"]["outputs"][:2] == [
+    assert dependencies["select_history_item"]["outputs"][:2] == [
         actions_id,
         confirmation_id,
     ]
-    # Only user selection starts the load chain, not delete/refresh/toggle updates.
-    selection = dependencies["start_history_load"]
+    # Only user selection loads, not delete/refresh/toggle updates.
+    selection = dependencies["select_history_item"]
     assert selection["targets"] == [(selector, "input")]
-    assert dependencies["load_history_item"]["trigger_after"] == selection["id"]
     assert dependencies["toggle_history_sidebar"]["outputs"][3:6] == [
         selector,
         actions_id,
@@ -2487,9 +2540,8 @@ def test_history_sidebar_uses_one_selector_and_confirmed_delete():
     ]
     assert dependencies["delete_history_item"]["inputs"][0] == selector
     assert dependencies["refresh_history"]["inputs"] == [selector]
-    # After generation, clear the previous selection so it can be selected again.
-    assert dependencies["refresh_history_1"]["inputs"] == []
-    assert dependencies["refresh_history_1"]["outputs"] == [selector]
+    # Generation refreshes the list itself, clearing the previous selection.
+    assert dependencies["run_loop"]["outputs"][-1] == selector
     sidebar_controls = [
         component["props"].get("label") or component["props"].get("value")
         for component in demo.config["components"]
@@ -2541,17 +2593,24 @@ def test_newest_action_cancels_late_view_updates():
         }
 
     # Gradio sends cancels from the browser, so only the wiring is testable here.
-    assert cancelled_by(by_name["start_history_load"]["targets"]) == {
+    assert cancelled_by(by_name["select_history_item"]["targets"]) == {
         generate,
         rerender,
     }
     assert cancelled_by(by_name["run_loop"]["targets"]) == {rerender}
     # A selection made while a load is pending runs afterwards instead of being
     # dropped, so the view ends on the highlighted loop.
-    assert {
-        by_name[name]["trigger_mode"]
-        for name in ("start_history_load", "load_history_item", "loaded_history_status")
-    } == {"always_last"}
+    assert by_name["select_history_item"]["trigger_mode"] == "always_last"
+
+    # No follow-up steps on events that cancel or get cancelled: a cancel can
+    # close the browser's event stream just as such a step starts, so its
+    # result is never shown, and Gradio runs a cancelled event's .then steps at
+    # once with stale inputs.
+    cancel_triggers = [d["targets"] for d in dependencies if d["cancels"]]
+    involved = {c for d in dependencies for c in d["cancels"]} | {
+        d["id"] for d in dependencies if d["targets"] in cancel_triggers
+    }
+    assert not [d["api_name"] for d in dependencies if d["trigger_after"] in involved]
 
 
 def test_history_load_points_to_a_generation_it_detached():
@@ -2564,10 +2623,21 @@ def test_history_load_points_to_a_generation_it_detached():
         "Loaded generation.",
         False,
     )
-    assert app.start_history_load()[2:] == (
-        app.gr.update(visible=False),
-        app.gr.update(interactive=False),
-    )
+
+
+def test_history_selection_pauses_rerender_then_loads(monkeypatch):
+    loaded = tuple(f"output {index}" for index in range(app.LOAD_OUTPUT_COUNT))
+    loaded = (*loaded[:5], "gen_1", *loaded[6:])
+    monkeypatch.setattr(app, "load_history_item", lambda gen_id: loaded)
+
+    paused, done = app.select_history_item("gen_1", generation_running=True)
+
+    # Re-render is off before the load, since it would still target the old loop.
+    assert paused[2] == done[2] == app.gr.update(visible=False)
+    assert paused[3 + app.LOAD_RERENDER_INDEX] == app.gr.update(interactive=False)
+    assert paused[3] == app.gr.skip()
+    assert done[3:-2] == loaded
+    assert done[-2:] == app.loaded_history_status("gen_1", generation_running=True)
 
 
 def test_history_load_callback_updates_all_parameter_controls_once():
@@ -2575,14 +2645,15 @@ def test_history_load_callback_updates_all_parameter_controls_once():
     dependency = next(
         dependency
         for dependency in demo.config["dependencies"]
-        if dependency["api_name"] == "load_history_item"
+        if dependency["api_name"] == "select_history_item"
     )
     components_by_id = {
         component["id"]: component for component in demo.config["components"]
     }
+    load_outputs = dependency["outputs"][3:-2]
     restored_labels = [
         components_by_id[component_id]["props"].get("label")
-        for component_id in dependency["outputs"][-12:-4]
+        for component_id in load_outputs[-12:-4]
     ]
 
     assert restored_labels == [

@@ -970,11 +970,12 @@ def run_loop(
              available, a last yield adds the rendered audio. generation_running
              stays True until the last yield, so a history load can say the
              generation is still finishing. The last yield also updates Re-render
-             and the History list. Once a newer action owns the view,
-             it stops yielding; Core still saves the MIDI, and audio already
-             being rendered is still saved.
+             and the History list. Once a newer action owns the view, it
+             yields one update that changes nothing and stops; Core still saves
+             the MIDI, and audio already being rendered is still saved.
     """
     view = claim_view(gr_request)
+    future = None
     try:
         selected_soundfont = get_selected_soundfont(soundfont_choice)
         credentials = ProviderCredentials(
@@ -1133,7 +1134,9 @@ def run_loop(
 
     except Exception as e:
         if not owns_view(gr_request, view):
-            logger.warning("Generation failed after the view moved on: %s", e)
+            # report_generation_outcome already logged a provider failure.
+            if future is None or not future.done() or future.exception() is not e:
+                logger.warning("Generation failed after the view moved on: %s", e)
             yield no_change(RUN_LOOP_OUTPUT_COUNT)
             return
         # Catch any exception and yield the error message, hide the stop-waiting button.
@@ -1817,9 +1820,12 @@ def create_demo(playback_status=None):
 
         # When the user clicks the button, run the loop generation function based on the current inputs.
         # Capture the event so the stop-waiting button can detach the UI from the in-flight request.
-        # The newest action owns the view (see claim_view); cancelling the
-        # re-render also clears its loading indicator. No .then steps: Gradio
-        # runs a cancelled event's .then steps at once with stale inputs.
+        # The newest action owns the view (see claim_view), so a running
+        # re-render goes quiet on its own. No cancels: Gradio sends a click's
+        # cancels only after its step finishes, so a cancel here would stop a
+        # re-render started while this generation was still rendering. No .then
+        # steps: Gradio runs a cancelled event's .then steps at once with stale
+        # inputs.
         gen_event = prog_button.click(
             run_loop,
             inputs=[
@@ -1856,7 +1862,6 @@ def create_demo(playback_status=None):
                 vis_output,
                 error_message,
             ],
-            cancels=[rerender_event],
         )
         # Stop Waiting detaches the UI from the API response wait and hides itself.
         stop_waiting_button.click(

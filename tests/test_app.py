@@ -2611,7 +2611,9 @@ def test_newest_action_cancels_late_view_updates():
     # would stop a Generate clicked during the load.
     assert cancelled_by(by_name["select_history_item"]["targets"]) == {rerender}
     assert generate in cancelled_by(by_name["stop_waiting"]["targets"])
-    assert cancelled_by(by_name["run_loop"]["targets"]) == {rerender}
+    # Generate cancels nothing: its cancel would go out when it ends and stop a
+    # re-render started on a loop loaded while it rendered.
+    assert cancelled_by(by_name["run_loop"]["targets"]) == set()
     # A selection made while a load is pending runs afterwards instead of being
     # dropped, so the view ends on the highlighted loop.
     assert by_name["select_history_item"]["trigger_mode"] == "always_last"

@@ -237,8 +237,11 @@ def test_run_loop_returns_without_waiting_out_the_poll_timeout(monkeypatch, tmp_
     assert outputs[-1][5] == "fixed_id"
 
 
-def _run_saved_generation(monkeypatch, render):
-    """Run run_loop against a real saved generation with audio rendering faked."""
+def _run_saved_generation(monkeypatch, render, gr_request=None, during_call=None):
+    """Run run_loop against a real saved generation with audio rendering faked.
+
+    during_call, if given, runs inside the fake provider call.
+    """
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
     monkeypatch.setattr(app.gr, "skip", lambda: "skip")
     monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
@@ -252,6 +255,8 @@ def _run_saved_generation(monkeypatch, render):
             pass
 
         def generate(self, request, progress_callback=None):
+            if during_call:
+                during_call()
             workspace = app.HISTORY_STORE.create_generation_workspace()
             _write_binary_file(Path(workspace.midi_path))
             metadata = app.HISTORY_STORE.finalize_generation(
@@ -292,6 +297,7 @@ def _run_saved_generation(monkeypatch, render):
         openai_key="",
         gemini_key="",
         claude_key="",
+        gr_request=gr_request,
     ):
         outputs.append(output)  # noqa: PERF402 - record_render reads it mid-run
     return outputs
@@ -308,13 +314,85 @@ def test_run_loop_shows_midi_before_rendering_and_saves_audio(monkeypatch):
     assert midi_shown[1] is None
     assert midi_shown[3] == "Rendering audio..."
     assert midi_shown[4] == {"visible": False}
+    # Still running while audio renders, so a history load can say so.
+    assert midi_shown[6] is True
+    assert final[6] is False
+    # Re-render and History update only once the generation is done.
+    assert midi_shown[7:] == ("skip", "skip")
+    assert final[7] == {"interactive": True}
+    assert final[8]["value"] is None
 
     saved = app.get_generation(generation_id)
     assert final[0] == final[2] == final[5] == "skip"
-    assert final[1] == final[7] == saved.audio_path
-    assert final[6] == saved.soundfont == "custom.sf2"
+    assert final[1] == saved.audio_path
+    assert saved.soundfont == "custom.sf2"
     assert final[3] == ""
     assert Path(saved.audio_path).read_bytes() == b"rendered"
+
+
+def test_run_loop_goes_quiet_once_a_newer_action_owns_the_view(monkeypatch):
+    browser = SimpleNamespace(session_hash="session")
+
+    def render(midi_path, output_path, soundfont_name):
+        app.claim_view(browser)  # A History load while the audio renders.
+        return _write_binary_file(Path(output_path), b"rendered")
+
+    outputs = _run_saved_generation(monkeypatch, render, gr_request=browser)
+
+    # The loaded loop keeps the screen, but the audio still saves to its own loop.
+    # Gradio resends a generator's last update when it ends, so it must be a no-op.
+    *_, midi_shown, last = outputs
+    assert last == app.no_change(len(midi_shown))
+    assert midi_shown[3] == "Rendering audio..."
+    saved = app.get_generation(midi_shown[5])
+    assert Path(saved.audio_path).read_bytes() == b"rendered"
+
+
+@pytest.mark.parametrize("call_seconds", [0, 0.7])
+def test_run_loop_goes_quiet_when_the_view_moves_on_during_the_provider_call(
+    monkeypatch, call_seconds
+):
+    browser = SimpleNamespace(session_hash="session")
+
+    def load_another_loop():
+        app.claim_view(browser)
+        # Past run_loop's 0.5 s poll, so the wait loop sees the change too.
+        time.sleep(call_seconds)
+
+    def render(midi_path, output_path, soundfont_name):
+        raise AssertionError("audio renders only for the loop on screen")
+
+    outputs = _run_saved_generation(
+        monkeypatch, render, gr_request=browser, during_call=load_another_loop
+    )
+
+    # Only the "Working on it..." update reached the screen before the load,
+    # and the last update, which Gradio resends, changes nothing.
+    first, last = outputs
+    assert first[3] == "Working on it..."
+    assert last == app.no_change(len(first))
+
+
+def test_provider_failure_after_the_view_moves_on_is_logged_once(monkeypatch, caplog):
+    browser = SimpleNamespace(session_hash="session")
+
+    def fail_after_a_load():
+        app.claim_view(browser)
+        raise ProviderConnectionError("Google", "provider unavailable")
+
+    with caplog.at_level("WARNING", logger=app.logger.name):
+        outputs = _run_saved_generation(
+            monkeypatch, None, gr_request=browser, during_call=fail_after_a_load
+        )
+        # The worker thread logs the failure; give it a moment to land.
+        for _ in range(50):
+            if "provider unavailable" in caplog.text:
+                break
+            time.sleep(0.02)
+
+    assert outputs[-1] == app.no_change(len(outputs[0]))
+    failures = [r for r in caplog.records if "provider unavailable" in r.getMessage()]
+    assert len(failures) == 1
 
 
 @pytest.mark.parametrize(
@@ -333,7 +411,7 @@ def test_run_loop_keeps_midi_shown_when_audio_rendering_fails(monkeypatch, error
     generation_id = outputs[-2][5]
     final = outputs[-1]
     assert final[0] == final[2] == final[5] == "skip"
-    assert final[1] is final[6] is final[7] is None
+    assert final[1] is None
     assert final[3] == f"Audio rendering failed. {error}"
     assert app.get_generation(generation_id).audio_path is None
 
@@ -1647,12 +1725,10 @@ def test_save_prompts_promotes_closed_complete_file(monkeypatch, tmp_path):
 
 
 def test_rerender_current_audio_skips_existing_matching_soundfont(
-    monkeypatch, tmp_path
+    monkeypatch, saved_audio_generation
 ):
-    midi_path = _write_binary_file(tmp_path / "loop.mid")
-    audio_path = _write_binary_file(tmp_path / "loop.mp3")
-
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+    gen = saved_audio_generation
+    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "old.sf2")
 
     def fail_render(*args, **kwargs):
         raise AssertionError(
@@ -1661,24 +1737,14 @@ def test_rerender_current_audio_skips_existing_matching_soundfont(
 
     monkeypatch.setattr(app, "midi_to_mp3", fail_render)
 
-    rerendered_audio_path, status, saved_soundfont, current_audio_path = (
-        app.rerender_current_audio(
-            str(midi_path),
-            "custom.sf2",
-            "custom.sf2",
-            "gen_1",
-            str(audio_path),
-        )
+    assert app.rerender_current_audio("old.sf2", gen.id) == (
+        app.gr.skip(),
+        "Audio already rendered with old.sf2.",
     )
 
-    assert rerendered_audio_path == str(audio_path)
-    assert status == "Audio already rendered with custom.sf2."
-    assert saved_soundfont == "custom.sf2"
-    assert current_audio_path == str(audio_path)
 
-
-def test_rerender_current_audio_requires_saved_generation(monkeypatch, tmp_path):
-    midi_path = _write_binary_file(tmp_path / "loop.mid")
+@pytest.mark.parametrize("generation_id", [None, "20990101_000000_000000"])
+def test_rerender_current_audio_requires_saved_generation(monkeypatch, generation_id):
     monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
 
     def fail_render(*args, **kwargs):
@@ -1686,10 +1752,10 @@ def test_rerender_current_audio_requires_saved_generation(monkeypatch, tmp_path)
 
     monkeypatch.setattr(app, "midi_to_mp3", fail_render)
 
-    assert app.rerender_current_audio(
-        str(midi_path), "custom.sf2", None, None, None
-    ) == (None, "No saved generation to re-render.", None, None)
-    assert not (tmp_path / "loop.mp3").exists()
+    assert app.rerender_current_audio("custom.sf2", generation_id) == (
+        app.gr.skip(),
+        "No saved generation to re-render.",
+    )
 
 
 @pytest.fixture
@@ -1709,14 +1775,16 @@ def saved_audio_generation():
     )
 
 
-def test_rerender_current_audio_updates_saved_generation(
+def test_rerender_current_audio_renders_the_saved_midi_of_the_active_generation(
     monkeypatch, saved_audio_generation
 ):
     gen = saved_audio_generation
+    rendered_midi = []
 
     monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
 
     def render(midi_path, output_path, soundfont_name):
+        rendered_midi.append(midi_path)
         assert output_path != gen.audio_path
         assert Path(gen.audio_path).read_bytes() == b"old audio"
         assert app.get_generation(gen.id).soundfont == "old.sf2"
@@ -1725,28 +1793,66 @@ def test_rerender_current_audio_updates_saved_generation(
 
     monkeypatch.setattr(app, "midi_to_mp3", render)
 
-    rerendered_audio_path, status, saved_soundfont, current_audio_path = (
-        app.rerender_current_audio(
-            gen.midi_path,
-            "custom.sf2",
-            "old.sf2",
-            gen.id,
-            gen.audio_path,
-        )
-    )
+    rerendered_audio_path, status = app.rerender_current_audio("custom.sf2", gen.id)
 
     saved = app.get_generation(gen.id)
-    assert rerendered_audio_path == current_audio_path == saved.audio_path
+    # The MIDI comes from the saved generation, never from the on-screen file.
+    assert rendered_midi == [gen.midi_path]
+    assert rerendered_audio_path == saved.audio_path
     assert Path(rerendered_audio_path).name.startswith("loop-")
     assert status == "Rendered audio with custom.sf2."
-    assert saved_soundfont == "custom.sf2"
     assert Path(rerendered_audio_path).read_bytes() == b"rendered"
     assert not Path(gen.audio_path).exists()
     assert saved.soundfont == "custom.sf2"
 
 
-def test_rerender_current_audio_reports_core_rendering_error(
+def test_rerender_result_is_dropped_once_a_newer_action_owns_the_view(
     monkeypatch, saved_audio_generation
+):
+    gen = saved_audio_generation
+    browser = SimpleNamespace(session_hash="session")
+    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+
+    def render(midi_path, output_path, soundfont_name):
+        app.claim_view(browser)  # A History load or Generate mid-render.
+        return _write_binary_file(Path(output_path), b"rendered")
+
+    monkeypatch.setattr(app, "midi_to_mp3", render)
+
+    assert app.rerender_current_audio("custom.sf2", gen.id, browser) == (
+        app.gr.skip(),
+        app.gr.skip(),
+    )
+    saved = app.get_generation(gen.id)
+    assert Path(saved.audio_path).read_bytes() == b"rendered"
+
+
+def test_stop_waiting_and_history_loads_take_over_the_view():
+    browser = SimpleNamespace(session_hash="session")
+    generation = app.claim_view(browser)
+
+    app.stop_waiting(browser)
+    assert not app.owns_view(browser, generation)
+
+    generation = app.claim_view(browser)
+    next(app.select_history_item(None, request=browser))
+    assert not app.owns_view(browser, generation)
+
+
+def test_history_load_stays_off_screen_once_generate_takes_over(monkeypatch):
+    browser = SimpleNamespace(session_hash="session")
+    monkeypatch.setattr(app, "load_history_item", lambda gen_id: ("loaded",) * 19)
+    load = app.select_history_item("gen_1", generation_running=True, request=browser)
+
+    paused = next(load)
+    app.claim_view(browser)  # Generate clicked while the loop loads
+
+    # Gradio resends a generator's last update when it ends, so it must be a no-op.
+    assert list(load) == [app.no_change(len(paused))]
+
+
+def test_rerender_current_audio_reports_and_logs_core_rendering_error(
+    monkeypatch, caplog, saved_audio_generation
 ):
     gen = saved_audio_generation
 
@@ -1758,20 +1864,13 @@ def test_rerender_current_audio_reports_core_rendering_error(
 
     monkeypatch.setattr(app, "midi_to_mp3", fail_render)
 
-    result = app.rerender_current_audio(
-        gen.midi_path,
-        "custom.sf2",
-        "old.sf2",
-        gen.id,
-        gen.audio_path,
-    )
+    with caplog.at_level("WARNING", logger=app.logger.name):
+        result = app.rerender_current_audio("custom.sf2", gen.id)
 
-    assert result == (
-        gen.audio_path,
-        "FluidSynth timed out",
-        "old.sf2",
-        gen.audio_path,
-    )
+    # The player keeps whatever it shows; the status may never be seen if the
+    # user loads another loop first, so the failure is logged too.
+    assert result == (app.gr.skip(), "FluidSynth timed out")
+    assert f"Re-render of {gen.id} failed: FluidSynth timed out" in caplog.text
     assert Path(gen.audio_path).read_bytes() == b"old audio"
     assert app.get_generation(gen.id).soundfont == "old.sf2"
 
@@ -1790,9 +1889,10 @@ def test_rerender_current_audio_preserves_state_on_store_failure(
         raise failure
 
     monkeypatch.setattr(app.HISTORY_STORE, "stage_generation_audio", fail_stage)
-    assert app.rerender_current_audio(
-        gen.midi_path, "custom.sf2", "old.sf2", gen.id, gen.audio_path
-    ) == (gen.audio_path, str(failure), "old.sf2", gen.audio_path)
+    assert app.rerender_current_audio("custom.sf2", gen.id) == (
+        app.gr.skip(),
+        str(failure),
+    )
     assert (
         app.get_rerender_button_update("custom.sf2", gen.midi_path)["interactive"]
         is True
@@ -1834,25 +1934,23 @@ def test_rerender_commit_failure_keeps_current_audio(
         if rollback_fails
         else "metadata promotion failed"
     )
-    assert app.rerender_current_audio(
-        gen.midi_path, "custom.sf2", "old.sf2", gen.id, gen.audio_path
-    ) == (gen.audio_path, message, "old.sf2", gen.audio_path)
+    assert app.rerender_current_audio("custom.sf2", gen.id) == (
+        app.gr.skip(),
+        message,
+    )
     assert Path(gen.audio_path).read_bytes() == b"old audio"
     assert app.get_generation(gen.id).soundfont == "old.sf2"
 
     loaded = app.load_history_item(gen.id)
-    assert loaded[1] == loaded[7] == gen.audio_path
-    assert loaded[6] == "old.sf2"
-    assert app.loaded_history_status(gen.id) == "Loaded generation."
+    assert loaded[1] == gen.audio_path
+    assert app.loaded_history_status(gen.id) == ("Loaded generation.", False)
 
     # A failed commit does not block the next re-render.
     monkeypatch.setattr(core_storage.os, "replace", replace)
     monkeypatch.setattr(core_storage.os, "unlink", unlink)
-    rerendered, status, saved_soundfont, _ = app.rerender_current_audio(
-        gen.midi_path, "custom.sf2", "old.sf2", gen.id, gen.audio_path
-    )
+    rerendered, status = app.rerender_current_audio("custom.sf2", gen.id)
     assert status == "Rendered audio with custom.sf2."
-    assert saved_soundfont == "custom.sf2"
+    assert app.get_generation(gen.id).soundfont == "custom.sf2"
     assert Path(rerendered).read_bytes() == b"rendered"
 
 
@@ -1901,8 +1999,6 @@ def test_load_history_item_warns_when_saved_soundfont_is_missing(monkeypatch, tm
         visualization,
         error_message,
         generation_id,
-        saved_soundfont,
-        current_audio_path,
         rerender_update,
         key_update,
         scale_update,
@@ -1924,8 +2020,6 @@ def test_load_history_item_warns_when_saved_soundfont_is_missing(monkeypatch, tm
     assert visualization == "viz"
     assert error_message == "Missing SoundFont: missing.sf2."
     assert generation_id == "gen_1"
-    assert saved_soundfont == "missing.sf2"
-    assert current_audio_path == str(audio_path)
     assert rerender_update["interactive"] is True
     assert key_update["value"] == "C#/Db"
     assert scale_update["value"] == "minor"
@@ -2041,7 +2135,7 @@ def test_load_history_item_error_paths_preserve_parameter_controls(
     missing_midi = app.load_history_item("missing-midi")
 
     for result in (no_selection, not_found, missing_midi):
-        assert len(result) == 21
+        assert len(result) == 19
         assert result[-12:] == ({},) * 12
 
 
@@ -2206,7 +2300,6 @@ def test_delete_requires_confirmation_and_clears_loaded_artifacts(
     monkeypatch, tmp_path
 ):
     midi_path = _write_binary_file(tmp_path / "loop.mid")
-    audio_path = _write_binary_file(tmp_path / "loop.mp3")
     deleted = []
     monkeypatch.setattr(
         app, "delete_generation", lambda gen_id: deleted.append(gen_id) or True
@@ -2236,8 +2329,6 @@ def test_delete_requires_confirmation_and_clears_loaded_artifacts(
         current_generation_id="gen_1",
         soundfont_choice="new.sf2",
         midi_path=str(midi_path),
-        current_saved_soundfont="old.sf2",
-        current_audio_path=str(audio_path),
     )
 
     assert deleted == ["gen_1"]
@@ -2246,8 +2337,19 @@ def test_delete_requires_confirmation_and_clears_loaded_artifacts(
     assert result[2:4] == ({"visible": True}, {"visible": False})
     assert result[4:6] == (None, None)
     assert result[6] == app.empty_piano_roll()
-    assert result[7:10] == (None, None, None)
-    assert result[10]["interactive"] is False
+    assert result[7] is None
+    assert result[8]["interactive"] is False
+
+    # Deleting another generation leaves the active one's state untouched rather
+    # than writing back the value read when the callback started.
+    other = app.delete_history_item(
+        "gen_2",
+        current_generation_id="gen_1",
+        soundfont_choice="new.sf2",
+        midi_path=str(midi_path),
+    )
+    assert other[4:7] == ({}, {}, {})
+    assert other[7] == app.gr.skip()
 
 
 def test_history_empty_and_missing_selection(monkeypatch):
@@ -2468,7 +2570,7 @@ def test_history_sidebar_uses_one_selector_and_confirmed_delete():
         for dependency in demo.config["dependencies"]
         if dependency["api_name"]
     }
-    selector = dependencies["load_history_item"]["inputs"][0]
+    selector = dependencies["select_history_item"]["inputs"][0]
 
     assert components[selector]["type"] == "radio"
     assert components[selector]["props"]["label"] == "Recent Generations"
@@ -2478,14 +2580,13 @@ def test_history_sidebar_uses_one_selector_and_confirmed_delete():
     assert components[confirmation_id]["type"] == "row"
     assert components[actions_id]["props"]["visible"] is True
     assert components[confirmation_id]["props"]["visible"] is False
-    assert dependencies["hide_delete_confirmation"]["outputs"] == [
+    assert dependencies["select_history_item"]["outputs"][:2] == [
         actions_id,
         confirmation_id,
     ]
-    # Only user selection starts the load chain, not delete/refresh/toggle updates.
-    selection = dependencies["hide_delete_confirmation"]
+    # Only user selection loads, not delete/refresh/toggle updates.
+    selection = dependencies["select_history_item"]
     assert selection["targets"] == [(selector, "input")]
-    assert dependencies["load_history_item"]["trigger_after"] == selection["id"]
     assert dependencies["toggle_history_sidebar"]["outputs"][3:6] == [
         selector,
         actions_id,
@@ -2505,9 +2606,8 @@ def test_history_sidebar_uses_one_selector_and_confirmed_delete():
     ]
     assert dependencies["delete_history_item"]["inputs"][0] == selector
     assert dependencies["refresh_history"]["inputs"] == [selector]
-    # After generation, clear the previous selection so it can be selected again.
-    assert dependencies["refresh_history_1"]["inputs"] == []
-    assert dependencies["refresh_history_1"]["outputs"] == [selector]
+    # Generation refreshes the list itself, clearing the previous selection.
+    assert dependencies["run_loop"]["outputs"][-1] == selector
     sidebar_controls = [
         component["props"].get("label") or component["props"].get("value")
         for component in demo.config["components"]
@@ -2526,19 +2626,121 @@ def test_history_sidebar_uses_one_selector_and_confirmed_delete():
     )
 
 
+def test_rerender_reads_the_active_generation_not_the_shown_midi():
+    demo = app.create_demo(playback_status=(True, None))
+    components = {component["id"]: component for component in demo.config["components"]}
+    dependency = next(
+        dependency
+        for dependency in demo.config["dependencies"]
+        if dependency["api_name"] == "rerender_current_audio"
+    )
+
+    # Gradio reads component values at click time but State when the callback
+    # starts; mixing the two let a re-render write one loop's MIDI into another.
+    assert [components[i]["type"] for i in dependency["inputs"]] == [
+        "dropdown",
+        "state",
+    ]
+
+
+def test_newest_action_cancels_late_view_updates():
+    demo = app.create_demo(playback_status=(True, None))
+    dependencies = demo.config["dependencies"]
+    by_name = {dependency["api_name"]: dependency for dependency in dependencies}
+    generate = by_name["run_loop"]["id"]
+    rerender = by_name["rerender_current_audio"]["id"]
+
+    def cancelled_by(trigger):
+        return {
+            cancelled
+            for dependency in dependencies
+            if dependency["targets"] == trigger
+            for cancelled in dependency["cancels"]
+        }
+
+    # Gradio sends cancels from the browser, so only the wiring is testable here.
+    # A load never cancels Generate: the cancel goes out when the load ends and
+    # would stop a Generate clicked during the load.
+    assert cancelled_by(by_name["select_history_item"]["targets"]) == {rerender}
+    assert generate in cancelled_by(by_name["stop_waiting"]["targets"])
+    # Generate cancels nothing: its cancel would go out when it ends and stop a
+    # re-render started on a loop loaded while it rendered.
+    assert cancelled_by(by_name["run_loop"]["targets"]) == set()
+    # A selection made while a load is pending runs afterwards instead of being
+    # dropped, so the view ends on the highlighted loop.
+    assert by_name["select_history_item"]["trigger_mode"] == "always_last"
+
+    # No follow-up steps on events that cancel or get cancelled: a cancel can
+    # close the browser's event stream just as such a step starts, so its
+    # result is never shown, and Gradio runs a cancelled event's .then steps at
+    # once with stale inputs.
+    cancel_triggers = [d["targets"] for d in dependencies if d["cancels"]]
+    involved = {c for d in dependencies for c in d["cancels"]} | {
+        d["id"] for d in dependencies if d["targets"] in cancel_triggers
+    }
+    assert not [d["api_name"] for d in dependencies if d["trigger_after"] in involved]
+
+
+def test_history_click_disables_rerender_in_the_browser_first():
+    demo = app.create_demo(playback_status=(True, None))
+    components = {component["id"]: component for component in demo.config["components"]}
+    dependencies = demo.config["dependencies"]
+    load = next(d for d in dependencies if d["api_name"] == "select_history_item")
+    pause = next(d for d in dependencies if d["js"] == app.PAUSE_RERENDER_JS)
+
+    # The server's own disable arrives about 50 ms later; a click in between
+    # would re-render the previous loop.
+    assert pause["targets"] == load["targets"]
+    assert pause["backend_fn"] is False
+    button = next(
+        component
+        for component in components.values()
+        if component["props"].get("value") == "Re-render Audio"
+    )
+    assert f"#{button['props']['elem_id']}" in app.PAUSE_RERENDER_JS
+
+
+def test_history_load_points_to_a_generation_it_detached():
+    assert app.loaded_history_status("gen_1", generation_running=True) == (
+        "Loaded generation. Your new loop is still finishing. "
+        "Click Refresh to find it in History.",
+        False,
+    )
+    assert app.loaded_history_status("gen_1", generation_running=False) == (
+        "Loaded generation.",
+        False,
+    )
+
+
+def test_history_selection_pauses_rerender_then_loads(monkeypatch):
+    loaded = tuple(f"output {index}" for index in range(app.LOAD_OUTPUT_COUNT))
+    loaded = (*loaded[:5], "gen_1", *loaded[6:])
+    monkeypatch.setattr(app, "load_history_item", lambda gen_id: loaded)
+
+    paused, done = app.select_history_item("gen_1", generation_running=True)
+
+    # Re-render is off before the load, since it would still target the old loop.
+    assert paused[2] == done[2] == app.gr.update(visible=False)
+    assert paused[3 + app.LOAD_RERENDER_INDEX] == app.gr.update(interactive=False)
+    assert paused[3] == app.gr.skip()
+    assert done[3:-2] == loaded
+    assert done[-2:] == app.loaded_history_status("gen_1", generation_running=True)
+
+
 def test_history_load_callback_updates_all_parameter_controls_once():
     demo = app.create_demo(playback_status=(True, None))
     dependency = next(
         dependency
         for dependency in demo.config["dependencies"]
-        if dependency["api_name"] == "load_history_item"
+        if dependency["api_name"] == "select_history_item"
     )
     components_by_id = {
         component["id"]: component for component in demo.config["components"]
     }
+    load_outputs = dependency["outputs"][3:-2]
     restored_labels = [
         components_by_id[component_id]["props"].get("label")
-        for component_id in dependency["outputs"][-12:-4]
+        for component_id in load_outputs[-12:-4]
     ]
 
     assert restored_labels == [

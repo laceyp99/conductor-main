@@ -237,8 +237,11 @@ def test_run_loop_returns_without_waiting_out_the_poll_timeout(monkeypatch, tmp_
     assert outputs[-1][5] == "fixed_id"
 
 
-def _run_saved_generation(monkeypatch, render, gr_request=None):
-    """Run run_loop against a real saved generation with audio rendering faked."""
+def _run_saved_generation(monkeypatch, render, gr_request=None, during_call=None):
+    """Run run_loop against a real saved generation with audio rendering faked.
+
+    during_call, if given, runs inside the fake provider call.
+    """
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
     monkeypatch.setattr(app.gr, "skip", lambda: "skip")
     monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
@@ -252,6 +255,8 @@ def _run_saved_generation(monkeypatch, render, gr_request=None):
             pass
 
         def generate(self, request, progress_callback=None):
+            if during_call:
+                during_call()
             workspace = app.HISTORY_STORE.create_generation_workspace()
             _write_binary_file(Path(workspace.midi_path))
             metadata = app.HISTORY_STORE.finalize_generation(
@@ -341,6 +346,53 @@ def test_run_loop_goes_quiet_once_a_newer_action_owns_the_view(monkeypatch):
     assert midi_shown[3] == "Rendering audio..."
     saved = app.get_generation(midi_shown[5])
     assert Path(saved.audio_path).read_bytes() == b"rendered"
+
+
+@pytest.mark.parametrize("call_seconds", [0, 0.7])
+def test_run_loop_goes_quiet_when_the_view_moves_on_during_the_provider_call(
+    monkeypatch, call_seconds
+):
+    browser = SimpleNamespace(session_hash="session")
+
+    def load_another_loop():
+        app.claim_view(browser)
+        # Past run_loop's 0.5 s poll, so the wait loop sees the change too.
+        time.sleep(call_seconds)
+
+    def render(midi_path, output_path, soundfont_name):
+        raise AssertionError("audio renders only for the loop on screen")
+
+    outputs = _run_saved_generation(
+        monkeypatch, render, gr_request=browser, during_call=load_another_loop
+    )
+
+    # Only the "Working on it..." update reached the screen before the load,
+    # and the last update, which Gradio resends, changes nothing.
+    first, last = outputs
+    assert first[3] == "Working on it..."
+    assert last == app.no_change(len(first))
+
+
+def test_provider_failure_after_the_view_moves_on_is_logged_once(monkeypatch, caplog):
+    browser = SimpleNamespace(session_hash="session")
+
+    def fail_after_a_load():
+        app.claim_view(browser)
+        raise ProviderConnectionError("Google", "provider unavailable")
+
+    with caplog.at_level("WARNING", logger=app.logger.name):
+        outputs = _run_saved_generation(
+            monkeypatch, None, gr_request=browser, during_call=fail_after_a_load
+        )
+        # The worker thread logs the failure; give it a moment to land.
+        for _ in range(50):
+            if "provider unavailable" in caplog.text:
+                break
+            time.sleep(0.02)
+
+    assert outputs[-1] == app.no_change(len(outputs[0]))
+    failures = [r for r in caplog.records if "provider unavailable" in r.getMessage()]
+    assert len(failures) == 1
 
 
 @pytest.mark.parametrize(

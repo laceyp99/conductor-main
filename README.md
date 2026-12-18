@@ -22,12 +22,12 @@ uv run --locked conductor-main
 
 The app opens at [http://127.0.0.1:7860/](http://127.0.0.1:7860/).
 
-Conductor Main installs Conductor Core v0.16.2 from the immutable commit below,
+Conductor Main installs Conductor Core v0.21.1 from the immutable commit below,
 never from a sibling checkout or mutable branch:
 
 ```text
 https://github.com/laceyp99/conductor-core.git
-45f5161ce4317bc63cbda65fa92c0176980b102a
+7a0d7ad4ddd750b69c0ba7326cd3707bce70ab31
 ```
 
 To bind to a specific network interface and port:
@@ -47,7 +47,7 @@ address.
 
 ## Key Features
 
-- Natural-language four-bar MIDI loop generation across multiple LLM providers (OpenAI, Anthropic, Google, Ollama).
+- Natural-language four-bar MIDI loop generation across multiple LLM providers (OpenAI, Anthropic, Google, OpenRouter, Ollama).
 - Interactive Plotly piano roll visualization and MIDI download for DAW import.
 - Built-in looping audio rendering and playback via FluidSynth and SoundFonts.
 - Model-adaptive controls (temperature, reasoning toggles, reasoning effort, Ollama context size).

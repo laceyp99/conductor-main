@@ -25,6 +25,7 @@ Core also recognizes these environment variables:
 $env:OPENAI_API_KEY = "..."
 $env:GEMINI_API_KEY = "..."
 $env:ANTHROPIC_API_KEY = "..."
+$env:OPENROUTER_API_KEY = "..."
 $env:OLLAMA_API_HOST_ADDRESS = "http://localhost:11434"
 ```
 

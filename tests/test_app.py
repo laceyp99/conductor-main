@@ -9,11 +9,14 @@ import pytest
 from conductor_core import AudioRenderingError, GenerationMetadata
 from conductor_core import storage as core_storage
 from conductor_core.errors import ProviderConnectionError
+from conductor_core.music import get_model_info
 from gradio.state_holder import SessionState
 
 from conductor_main import app
 
 PRODUCTION_HISTORY_STORE = app.HISTORY_STORE
+# Core rejects requests for models it does not register under the provider.
+OPENAI_MODEL = next(iter(get_model_info()["models"]["OpenAI"]))
 
 
 @pytest.fixture(autouse=True)
@@ -121,13 +124,15 @@ def test_run_loop_passes_ui_configuration_to_core(monkeypatch, tmp_path):
             scale="Major",
             description="warm rhodes loop",
             temp=0.3,
-            model_choice="gpt-test",
+            provider="OpenAI",
+            model_choice=OPENAI_MODEL,
             use_thinking=False,
             effort="low",
             soundfont_choice="custom.sf2",
             openai_key=" openai-key ",
             gemini_key=" gemini-key ",
             claude_key=" claude-key ",
+            openrouter_key=" openrouter-key ",
         )
     )
 
@@ -142,6 +147,10 @@ def test_run_loop_passes_ui_configuration_to_core(monkeypatch, tmp_path):
     assert captured["config"].provider_credentials.openai_api_key == "openai-key"
     assert captured["config"].provider_credentials.google_api_key == "gemini-key"
     assert captured["config"].provider_credentials.anthropic_api_key == "claude-key"
+    assert (
+        captured["config"].provider_credentials.openrouter_api_key == "openrouter-key"
+    )
+    assert captured["request"].provider == "OpenAI"
     assert captured["config"].max_generations is None
     assert captured["request"].effort == "low"
     assert captured["request"].ollama_num_ctx is None
@@ -169,13 +178,15 @@ def test_run_loop_reports_core_generation_errors(monkeypatch):
             scale="Major",
             description="warm rhodes loop",
             temp=0.3,
-            model_choice="gpt-test",
+            provider="OpenAI",
+            model_choice=OPENAI_MODEL,
             use_thinking=False,
             effort="low",
             soundfont_choice="custom.sf2",
             openai_key="",
             gemini_key="",
             claude_key="",
+            openrouter_key="",
         )
     )
 
@@ -221,13 +232,15 @@ def test_run_loop_returns_without_waiting_out_the_poll_timeout(monkeypatch, tmp_
             scale="Major",
             description="warm rhodes loop",
             temp=0.3,
-            model_choice="gpt-test",
+            provider="OpenAI",
+            model_choice=OPENAI_MODEL,
             use_thinking=False,
             effort="low",
             soundfont_choice=None,
             openai_key="",
             gemini_key="",
             claude_key="",
+            openrouter_key="",
         )
     )
 
@@ -290,13 +303,15 @@ def _run_saved_generation(monkeypatch, render, gr_request=None, during_call=None
         scale="Major",
         description="warm rhodes loop",
         temp=0.3,
-        model_choice="gpt-test",
+        provider="OpenAI",
+        model_choice=OPENAI_MODEL,
         use_thinking=False,
         effort="low",
         soundfont_choice="custom.sf2",
         openai_key="",
         gemini_key="",
         claude_key="",
+        openrouter_key="",
         gr_request=gr_request,
     ):
         outputs.append(output)  # noqa: PERF402 - record_render reads it mid-run
@@ -440,13 +455,15 @@ def test_run_loop_close_does_not_wait_for_in_flight_provider_call(monkeypatch):
         scale="Major",
         description="warm rhodes loop",
         temp=0.3,
-        model_choice="gpt-test",
+        provider="OpenAI",
+        model_choice=OPENAI_MODEL,
         use_thinking=False,
         effort="low",
         soundfont_choice="custom.sf2",
         openai_key="",
         gemini_key="",
         claude_key="",
+        openrouter_key="",
     )
 
     closer = None
@@ -634,6 +651,7 @@ def test_hidden_effort_inputs_pass_gradio_preprocessing(
             "Major",
             "test loop",
             0.1,
+            "Google",
             "target-model",
             False,
             effort.value,
@@ -641,11 +659,11 @@ def test_hidden_effort_inputs_pass_gradio_preprocessing(
             "",
             "",
             "",
+            "",
             0,
-            "Google",
         ]
         processed = await demo.preprocess_data(generate, inputs, state)
-        assert processed[6] == "low"
+        assert processed[7] == "low"
         # The same hidden input must also allow subsequent model-control events.
         await demo.process_api(
             sync,
@@ -1227,6 +1245,7 @@ def test_run_loop_passes_ollama_context_size_to_core(monkeypatch, tmp_path):
             scale="Major",
             description="local loop",
             temp=0.3,
+            provider="Ollama",
             model_choice="llama3",
             use_thinking=False,
             effort="low",
@@ -1234,8 +1253,8 @@ def test_run_loop_passes_ollama_context_size_to_core(monkeypatch, tmp_path):
             openai_key="",
             gemini_key="",
             claude_key="",
+            openrouter_key="",
             ollama_num_ctx=8192.0,
-            provider="Ollama",
         )
     )
 
@@ -1248,15 +1267,16 @@ def test_run_loop_passes_ollama_context_size_to_core(monkeypatch, tmp_path):
             scale="Major",
             description="cloud loop",
             temp=0.3,
-            model_choice="gpt-test",
+            provider="OpenAI",
+            model_choice=OPENAI_MODEL,
             use_thinking=False,
             effort="low",
             soundfont_choice=None,
             openai_key="",
             gemini_key="",
             claude_key="",
+            openrouter_key="",
             ollama_num_ctx=8192,
-            provider="OpenAI",
         )
     )
 

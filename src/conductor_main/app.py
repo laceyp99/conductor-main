@@ -928,6 +928,7 @@ def run_loop(
     scale,
     description,
     temp,
+    provider,
     model_choice,
     use_thinking,
     effort,
@@ -935,8 +936,8 @@ def run_loop(
     openai_key,
     gemini_key,
     claude_key,
+    openrouter_key,
     ollama_num_ctx=None,
-    provider=None,
     gr_request: gr.Request | None = None,
 ):
     """Run the loop generation process based on user inputs and selected model.
@@ -950,6 +951,7 @@ def run_loop(
         scale (str): The scale for the loop that the user selects from the Major/minor dropdown.
         description (str): A description of the loop that the user input in the text box.
         temp (float): The sampling temperature for the model that the user selects from the slider.
+        provider (str): The selected provider; Core routes the request to it.
         model_choice (str): The model that the user selects from the dropdown.
         use_thinking (bool): Whether to enable extended thinking for supported models.
         effort (str): The reasoning effort level for models with effort options.
@@ -957,9 +959,9 @@ def run_loop(
         openai_key (str): The OpenAI API key that the user inputs in the text box.
         gemini_key (str): The Gemini API key that the user inputs in the text box.
         claude_key (str): The Claude API key that the user inputs in the text box.
+        openrouter_key (str): The OpenRouter API key that the user inputs in the text box.
         ollama_num_ctx (int | None): Optional Ollama context window size; 0 or None
             keeps Ollama's default. Sent only when provider is Ollama.
-        provider (str | None): The selected provider.
 
     Yields:
          tuple: (file_path, audio_path, visualization, status_message, stop_button_update,
@@ -988,6 +990,9 @@ def run_loop(
             anthropic_api_key=claude_key.strip()
             if claude_key and claude_key.strip()
             else None,
+            openrouter_api_key=openrouter_key.strip()
+            if openrouter_key and openrouter_key.strip()
+            else None,
         )
         engine = LoopGenerationEngine(
             EngineConfig.from_defaults(
@@ -1000,6 +1005,7 @@ def run_loop(
             key=normalize_key_for_core(key),
             scale=scale,
             description=description,
+            provider=provider,
             model=model_choice,
             temperature=temp,
             use_thinking=use_thinking,
@@ -1540,6 +1546,12 @@ def create_demo(playback_status=None):
                         claude_key_input = gr.Textbox(
                             lines=1, type="password", label="Claude API Key", value=""
                         )
+                        openrouter_key_input = gr.Textbox(
+                            lines=1,
+                            type="password",
+                            label="OpenRouter API Key",
+                            value="",
+                        )
                     with gr.Row():
                         with gr.Column():
                             gr.Markdown("## Loop Parameters")
@@ -1833,6 +1845,7 @@ def create_demo(playback_status=None):
                 mode_input,
                 description_input,
                 temp_input,
+                provider_input,
                 model_choice_input,
                 thinking_checkbox,
                 effort_input,
@@ -1840,8 +1853,8 @@ def create_demo(playback_status=None):
                 openai_key_input,
                 gemini_key_input,
                 claude_key_input,
+                openrouter_key_input,
                 num_ctx_input,
-                provider_input,
             ],
             outputs=[
                 prog_output,

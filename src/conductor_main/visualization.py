@@ -1,5 +1,7 @@
 """Plotly piano-roll visualization owned by the Gradio client."""
 
+from collections import defaultdict, deque
+
 import mido
 import plotly.graph_objects as go
 
@@ -45,17 +47,18 @@ def visualize_midi_plotly(input_midi):
         raise ValueError("Input must be a filename or a MidiFile object")
 
     elapsed = 0
-    active = {}
+    active = defaultdict(deque)
     notes = []
     for message in mido.merge_tracks(midi.tracks):
         elapsed += message.time
+        if message.type not in {"note_on", "note_off"}:
+            continue
+        key = (message.channel, message.note)
         if message.type == "note_on" and message.velocity > 0:
-            active.setdefault(message.note, []).append((elapsed, message.velocity))
-        elif (
-            message.type == "note_off"
-            or (message.type == "note_on" and message.velocity == 0)
-        ) and active.get(message.note):
-            start, velocity = active[message.note].pop(0)
+            active[key].append((elapsed, message.velocity))
+        elif active.get(key):
+            # Repeated notes on the same channel release oldest first.
+            start, velocity = active[key].popleft()
             notes.append((message.note, start, elapsed, velocity))
 
     sixteenth_notes = [

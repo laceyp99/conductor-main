@@ -6,7 +6,7 @@ from threading import Event, Thread
 from types import SimpleNamespace
 
 import pytest
-from conductor_core import AudioRenderingError, GenerationMetadata
+from conductor_core import AudioRenderingError, GenerationFailure, GenerationMetadata
 from conductor_core import storage as core_storage
 from conductor_core.errors import ProviderConnectionError
 from conductor_core.music import get_model_info
@@ -108,6 +108,7 @@ def test_run_loop_passes_ui_configuration_to_core(monkeypatch, tmp_path):
                     SimpleNamespace(stage="provider_call", message="Generating MIDI...")
                 )
             return SimpleNamespace(
+                status="complete",
                 midi_path=str(midi_path),
                 audio_path=None,
                 cost=0.25,
@@ -194,6 +195,51 @@ def test_run_loop_reports_core_generation_errors(monkeypatch):
     assert outputs[-1][4] == {"visible": False}
 
 
+def test_run_loop_reports_a_loop_core_could_not_save(monkeypatch, capsys):
+    monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
+    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+
+    class UnsavedEngine:
+        def __init__(self, config):
+            pass
+
+        def generate(self, request, progress_callback=None):
+            return GenerationFailure(
+                code="save_failed",
+                error=OSError("disk full"),
+                loop=None,
+                messages=[],
+                cost=0.25,
+            )
+
+    monkeypatch.setattr(app, "LoopGenerationEngine", UnsavedEngine)
+
+    outputs = list(
+        app.run_loop(
+            key="C",
+            scale="Major",
+            description="warm rhodes loop",
+            temp=0.3,
+            provider="OpenAI",
+            model_choice=OPENAI_MODEL,
+            use_thinking=False,
+            effort="low",
+            soundfont_choice="custom.sf2",
+            openai_key="",
+            gemini_key="",
+            claude_key="",
+            openrouter_key="",
+        )
+    )
+
+    final = outputs[-1]
+    assert final[0] is None
+    assert final[3] == "The loop was generated but could not be saved. disk full"
+    assert final[4] == {"visible": False}
+    assert final[6] is False
+    assert "Total cost: 0.25" in capsys.readouterr().out
+
+
 def test_run_loop_returns_without_waiting_out_the_poll_timeout(monkeypatch, tmp_path):
     midi_path = tmp_path / "loop.mid"
     midi_path.write_bytes(b"midi")
@@ -215,6 +261,7 @@ def test_run_loop_returns_without_waiting_out_the_poll_timeout(monkeypatch, tmp_
             # Finish after the wait loop has consumed the event and is blocked again.
             time.sleep(0.05)
             return SimpleNamespace(
+                status="complete",
                 midi_path=str(midi_path),
                 audio_path=None,
                 cost=0,
@@ -282,6 +329,7 @@ def _run_saved_generation(monkeypatch, render, gr_request=None, during_call=None
                 temperature=request.temperature,
             )
             return SimpleNamespace(
+                status="complete",
                 midi_path=metadata.midi_path,
                 audio_path=None,
                 cost=0,
@@ -1229,6 +1277,7 @@ def test_run_loop_passes_ollama_context_size_to_core(monkeypatch, tmp_path):
         def generate(self, request, progress_callback=None):
             captured["request"] = request
             return SimpleNamespace(
+                status="complete",
                 midi_path=str(midi_path),
                 audio_path=None,
                 cost=0,

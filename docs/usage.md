@@ -48,6 +48,10 @@ and audio rendering. The MIDI download and piano roll appear as soon as Core
 saves the generation; the audio player fills in once rendering finishes. If
 rendering fails, the MIDI stays on screen and the **Status** box shows why.
 
+If the provider returns a loop but Core cannot save it, the **Status** box says
+the loop was generated but could not be saved, and why. The provider request may
+still have cost money; the terminal shows the cost. Nothing is added to History.
+
 ## Model-Specific Controls
 
 Conductor Main reads Core's model metadata and adapts its controls when the provider or model changes. Ollama models use the capabilities Core reports for the selected model.

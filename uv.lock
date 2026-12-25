@@ -469,8 +469,8 @@ wheels = [
 
 [[package]]
 name = "conductor-core"
-version = "0.26.0"
-source = { git = "https://github.com/laceyp99/conductor-core.git?rev=141d9654bf2c52e4d1fe43e104143b88835add95#141d9654bf2c52e4d1fe43e104143b88835add95" }
+version = "0.27.0"
+source = { git = "https://github.com/laceyp99/conductor-core.git?rev=8c6ae0427f52c5accb4db1218e35d436efd78706#8c6ae0427f52c5accb4db1218e35d436efd78706" }
 dependencies = [
     { name = "mido" },
     { name = "pydantic" },
@@ -507,7 +507,7 @@ docs = [
 
 [package.metadata]
 requires-dist = [
-    { name = "conductor-core", extras = ["providers"], git = "https://github.com/laceyp99/conductor-core.git?rev=141d9654bf2c52e4d1fe43e104143b88835add95" },
+    { name = "conductor-core", extras = ["providers"], git = "https://github.com/laceyp99/conductor-core.git?rev=8c6ae0427f52c5accb4db1218e35d436efd78706" },
     { name = "gradio", specifier = "==6.20.0" },
     { name = "mido", specifier = "==1.3.3" },
     { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.6,<10" },

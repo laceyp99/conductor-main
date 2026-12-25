@@ -1072,13 +1072,18 @@ def run_loop(
                     gr.skip(),
                 )
 
-            # Get the result (will raise exception if the API call failed)
+            # Raises if the provider call failed; a failed save is returned instead.
             result = future.result()
         finally:
             # Generator cancellation raises GeneratorExit at a yield. Do not wait for an
             # in-flight provider call here: Stop Waiting only detaches the UI and the
             # provider request may still complete and incur cost in the background.
             executor.shutdown(wait=False)
+
+        if result.status == "failed":
+            raise RuntimeError(
+                f"The loop was generated but could not be saved. {result.error}"
+            ) from result.error
 
         visualization = visualize_midi_plotly(MidiFile(result.midi_path))
         warnings = list(result.warnings)

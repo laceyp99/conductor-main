@@ -1,10 +1,17 @@
 # Conductor Main
 
 Describe a musical idea, choose a key and scale, and generate a four-bar MIDI
-loop in your browser. Inspect the piano roll, audition different instruments,
-or download the MIDI to edit in your digital audio workstation (DAW).
+loop in your browser.
 
 ![Conductor Main showing a loop in the piano roll](app/conductor-main-screenshot.png)
+
+## Features
+
+- Generate with OpenAI, Anthropic, Google, OpenRouter or local Ollama models.
+- Inspect notes in the piano roll and download MIDI for your digital audio workstation (DAW).
+- Audition different SoundFonts without another provider request.
+- Adjust model settings and customize the system prompt.
+- Reopen saved loops and restore their generation settings.
 
 ## Quick start
 

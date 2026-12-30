@@ -1,11 +1,25 @@
 # Conductor Main agent guide
 
+Treat these instructions as defaults. The developer's instructions for the
+current session take precedence.
+
 Conductor Main is a local Gradio client for musicians sketching loops for a
 DAW. Protect saved work under `~/.conductor/main`. Keep credentials out of logs
 and metadata, and avoid unexpected provider charges.
 
+## Architecture
+
+Conductor Main is a replaceable Gradio client. Keep layout, callbacks, UI
+state, prompt editing and visualization here.
+
+If a change would benefit another client, it probably belongs in Conductor
+Core. Delegate generation to `LoopGenerationEngine` and keep provider routing,
+MIDI conversion, persistence and playback helpers in Core.
+
 ## Working rules
 
+- Measure twice, cut once. Follow YAGNI (you aren't gonna need it) and build
+  only what the current task requires.
 - Follow the [client boundary](docs/development.md#client-boundary). Keep
   callbacks thin and derive provider and model controls from Core metadata.
 - Preserve MIDI generation and downloads when audio tools are missing.

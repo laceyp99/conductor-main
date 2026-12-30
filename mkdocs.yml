@@ -50,8 +50,8 @@ markdown_extensions:
 nav:
   - Overview: index.md
   - Getting started: getting-started.md
-  - Usage Guide: usage.md
-  - Audio & Data Management: audio-and-data.md
-  - Development & Troubleshooting: development.md
+  - Generate a loop: usage.md
+  - Playback, history and files: audio-and-data.md
+  - Development: development.md
 
 strict: true

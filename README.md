@@ -1,83 +1,36 @@
 # Conductor Main
 
-`conductor-main` is the interactive Gradio client for `conductor-core`. It turns
-the reusable engine into a browser-based workflow for generating, auditioning,
-visualizing, editing, and revisiting four-bar MIDI loops.
+Describe a musical idea, choose a key and scale, and generate a four-bar MIDI
+loop in your browser.
 
-![conductor-main - Screenshot](app/conductor-main-screenshot.png)
+![Conductor Main showing a loop in the piano roll](app/conductor-main-screenshot.png)
 
-The app owns UI layout, callback adaptation, UI state, prompt editing, and its
-Plotly piano roll. Core owns provider routing, generation, MIDI conversion,
-audio helpers, and persisted artifacts. This separation allows another UI or
-service to replace Conductor Main without rewriting the engine.
+## Features
 
-## Quick Start
+- Generate with OpenAI, Anthropic, Google, OpenRouter or local Ollama models.
+- Inspect notes in the piano roll and download MIDI for your digital audio workstation (DAW).
+- Audition different SoundFonts without another provider request.
+- Adjust model settings and customize the system prompt.
+- Reopen saved loops and restore their generation settings.
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
+## Quick start
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git
+installed, run this from the repository root. The first run installs the locked
+dependencies, including [Conductor Core](https://github.com/laceyp99/conductor-core).
 
 ```powershell
-uv sync --locked
 uv run --locked conductor-main
 ```
 
-The app opens at [http://127.0.0.1:7860/](http://127.0.0.1:7860/).
+Open the local URL printed in the terminal, usually <http://127.0.0.1:7860/>.
+Choose an installed Ollama model or enter a cloud provider key under **API Keys**.
+Cloud requests can incur charges. Playback is optional and requires FluidSynth
+and FFmpeg. Saved loops stay in **History** across restarts.
 
-Conductor Main installs Conductor Core v0.26.0 from the immutable commit below,
-never from a sibling checkout or mutable branch:
+## Guides
 
-```text
-https://github.com/laceyp99/conductor-core.git
-141d9654bf2c52e4d1fe43e104143b88835add95
-```
-
-To bind to a specific network interface and port:
-
-```powershell
-uv run --locked conductor-main --host "<tailscale-ip>" --port 7861 --allow-network
-```
-
-Replace `<tailscale-ip>` with this machine's Tailscale IPv4 address
-(`100.x.y.z`), then open `http://<tailscale-ip>:7861/` from a machine that can
-reach that interface. Network binding requires `--allow-network`. Tailscale
-IPv4 addresses need no login unless `CONDUCTOR_MAIN_PASSWORD` is set; any other
-network address, including a Tailscale IPv6 address, requires it. See
-[Network Access](docs/getting-started.md#network-access) for what a connected
-user can do. `GRADIO_SERVER_NAME` is ignored; use `--host` to select the bind
-address.
-
-## Key Features
-
-- Natural-language four-bar MIDI loop generation across multiple LLM providers (OpenAI, Anthropic, Google, OpenRouter, Ollama).
-- Interactive Plotly piano roll visualization and MIDI download for DAW import.
-- Built-in looping audio rendering and playback via FluidSynth and SoundFonts.
-- Model-adaptive controls (temperature, reasoning toggles, reasoning effort, Ollama context size).
-- Session history that loads generations on selection, with audio re-rendering.
-- Customizable prompt overrides.
-
-## Documentation
-
-To browse the documentation locally with MkDocs:
-
-```powershell
-uv sync --locked --extra docs
-uv run --locked --extra docs mkdocs serve
-```
-
-The documentation server opens at [http://127.0.0.1:8000/](http://127.0.0.1:8000/).
-
-Full documentation formatted for MkDocs is available in the [`docs/`](docs/) directory:
-
-- [Getting Started & Provider Setup](docs/getting-started.md)
-- [Usage Guide & Controls](docs/usage.md)
-- [Audio, SoundFonts & Data Management](docs/audio-and-data.md)
-- [Development, Validation & Troubleshooting](docs/development.md)
-
-## Development and Validation
-
-```powershell
-uv sync --locked --extra dev
-uv run --locked --extra dev ruff format --check .
-uv run --locked --extra dev ruff check .
-uv run --locked --extra dev pytest -q
-uv build
-```
+- [Installation, provider keys and network access](docs/getting-started.md)
+- [Generate a loop, adjust reasoning and edit the system prompt](docs/usage.md)
+- [Set up playback, restore loops and back up your data](docs/audio-and-data.md)
+- [Develop the client, run checks and preview the docs](docs/development.md)

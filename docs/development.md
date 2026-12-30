@@ -1,8 +1,24 @@
-# Development & Troubleshooting
+# Development
 
-## Development and Validation
+## Client boundary
 
-Sync the locked development environment and run the full local validation:
+The `conductor-main` command calls `conductor_main.app:main`. Keep Gradio
+layout, session state, prompt editing and callback adaptation in
+`src/conductor_main/app.py`. The Plotly piano roll lives in
+`src/conductor_main/visualization.py`.
+
+The client should be replaceable. Delegate generation to Conductor Core's
+`LoopGenerationEngine`. Core owns model metadata, provider routing, response
+parsing, MIDI conversion, storage and playback helpers. Main decides when to
+display the MIDI and request audio.
+
+`pyproject.toml` pins Core with its provider dependencies to a Git commit.
+A sibling checkout has no effect. When changing the pin, update `uv.lock`
+with `uv lock` and check the selectors against the new metadata.
+
+## Validation
+
+Run from the repository root before committing.
 
 ```powershell
 uv sync --locked --extra dev
@@ -12,57 +28,37 @@ uv run --locked --extra dev pytest -q
 uv build
 ```
 
-The tests cover callback adaptation, model controls, SoundFont behavior, history UI behavior, and the package import boundary. They do not make live provider calls or require the external audio toolchain.
+The tests run without live provider requests or external audio tools.
+`tests/test_app.py` covers callbacks, `tests/test_visualization.py` covers
+the piano roll, `tests/test_package_boundary.py` checks imports and
+`tests/test_security.py` checks file access. One Windows check requires
+Python 3.13 or newer. To run it separately on Windows, use
+`uv run --locked --python 3.13 --extra dev pytest -q tests/test_security.py`.
 
-When a change touches callbacks or layout, also check these in a browser with a slow provider or SoundFont, since the tests cannot run Gradio's browser-side cancels:
+## Browser checks
 
-- Start **Re-render Audio**, then load another loop from History. The loaded loop's MIDI, audio, and SoundFont stay on screen after the render finishes.
-- Click **Generate Loop**, then load another loop during the provider call and again while audio renders. The loaded loop stays on screen and highlighted, Re-render stays enabled, and History status says the new loop is still finishing.
-- Click **Generate Loop**, load another loop while audio renders, then click **Re-render Audio** on it before the generation finishes. The re-rendered audio replaces the loaded loop's audio on screen.
-- Select a loop, then click **Generate Loop** before it finishes loading. The new loop finishes and stays on screen.
-- Select another loop, then click **Re-render Audio** right away. Nothing re-renders until the loop loads, and the render goes to the loop on screen.
-- Select one loop, then another before the first finishes loading. The view ends on the highlighted loop.
+After a Core update, switch providers and models. Verify the model list,
+reasoning options and temperature locks. For layout or callback changes,
+also generate a loop. Use a local model or a provider you intend to pay for.
 
-The package entry point is `conductor_main.app:main`. UI-specific visualization lives in `conductor_main.visualization`; reusable generation behavior belongs in `conductor-core`.
+Gradio sends cancellations from the browser. Use a slow generation or render
+and two saved loops to check which result stays on screen.
 
-## Troubleshooting Common Problems
+| Actions | Expected result |
+| --- | --- |
+| Re-render A, then load B | B keeps its MIDI, audio and SoundFont. |
+| Generate, then load B during the provider request. Repeat during audio rendering. | B stays highlighted with re-render enabled when available. History reports work still finishing. |
+| Load B while a new loop renders, then re-render B immediately after it loads | B's new audio replaces its previous audio. |
+| Load A and start a generation before A loads | The new generation stays on screen. |
+| Try to re-render while B is loading | Re-render stays disabled until B loads, then targets B. |
+| Select A and then B before A loads | B ends up highlighted and displayed. |
 
-### A provider is missing or generation reports an API-key error
+## Documentation
 
-- Install Core with the relevant provider extra or `providers`.
-- Enter the key in the API Keys accordion or set the environment variable.
-- For Ollama, confirm the server is running and has at least one model installed.
-- Ollama discovery uses a three-second timeout per network operation. A discovery
-  failure leaves cloud providers available; selecting or restoring Ollama reports
-  a warning. A model inspection failure hides reasoning controls and reports a
-  warning. Core rejects generation if the selected model cannot be inspected.
-- Provider and model selections refresh the catalog and selected model metadata.
-  Reasoning toggle and effort changes reuse that session's snapshot without
-  contacting Ollama. After a discovery or inspection failure, select the provider
-  or model again to retry.
-  Reasoning edits also preserve an unavailable model restored from history;
-  select an installed model to refresh its controls.
+Build the MkDocs site with strict link and configuration checks, then preview
+it at <http://127.0.0.1:8000/>. Stop the preview with Ctrl+C.
 
-### An Ollama model ran out of context
-
-The prompt and response filled the model's context window. Lower or turn off reasoning, pick a model with a larger context, or set **Advanced Settings > Ollama Context Size** to a larger value your machine can load.
-
-### MIDI works but playback is empty
-
-Check FluidSynth, FFmpeg, and SoundFont availability. This is an optional audio failure, not a failed MIDI generation.
-
-### A saved history item names a missing SoundFont
-
-Reinstall that SoundFont, refresh the list, or select another SoundFont and re-render the saved MIDI.
-
-### A saved history item says "No saved audio"
-
-The generation has MIDI but no MP3. Either its audio was never rendered (for example, it finished after **Stop Waiting**), or the MP3 was deleted or moved. The MIDI is intact; click **Re-render Audio** to create a new MP3. If the notice says "Audio unavailable" instead, Re-render Audio is disabled until you install a SoundFont and click **Refresh SoundFonts**, or install FluidSynth and FFmpeg.
-
-## Current Limitations
-
-- Loops are four bars in 4/4 at 120 BPM.
-- Output quality varies by model, prompt, and generation settings.
-- Cloud generation requires network access and may incur cost.
-- Provider requests cannot currently be cancelled after dispatch.
-- Playback requires external FluidSynth and FFmpeg installations.
+```powershell
+uv run --locked --extra docs mkdocs build --strict
+uv run --locked --extra docs mkdocs serve
+```

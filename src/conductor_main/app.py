@@ -1,12 +1,4 @@
-"""
-This file is using Gradio for the Conductor application. It makes the generation progress more user friendly by providing a GUI for the user to interact with.
-
-Features:
-- Text to MIDI generation with multiple AI providers
-- Audio playback of generated MIDI using FluidSynth
-- Session history with persistent storage (kept until deleted)
-- Toggleable history sidebar panel
-"""
+"""Gradio controls and session state for Conductor Core loop generation."""
 
 import argparse
 import ipaddress
@@ -56,9 +48,7 @@ DEFAULT_TEMPERATURE = 0.1
 CONDUCTOR_APP_DIRNAME = "main"
 HISTORY_PROMPT_MAX_CHARS = 120
 DELETE_CONFIRMATION_PROMPT = "Confirm deletion of the selected generation."
-# Tailscale assigns tailnet IPv4 addresses from this range, so a bind here is
-# reachable only by tailnet peers. Other network binds, including Tailscale
-# IPv6 addresses, require a login.
+# ISPs can assign the same IPv4 range as Tailscale. We check only the address.
 TAILSCALE_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 PASSWORD_ENV_VAR = "CONDUCTOR_MAIN_PASSWORD"
 LOGIN_USERNAME = "conductor"
@@ -412,11 +402,7 @@ def get_history_control_updates(gen):
 
 
 def get_providers():
-    """Get list of available providers including Ollama if models are available.
-
-    Returns:
-        list: List of provider names.
-    """
+    """Include Ollama only when discovery returns installed models."""
     model_info = get_model_info()
     providers = list(model_info["models"].keys())
     # get_model_list() lists names without inspecting every installed model.
@@ -431,14 +417,7 @@ def get_providers():
 
 
 def get_models_for_provider(provider):
-    """Get list of models for a specific provider.
-
-    Args:
-        provider (str): The provider name.
-
-    Returns:
-        list: List of model names for the provider.
-    """
+    """List registered cloud models or discover installed Ollama models."""
     if provider == "Ollama":
         try:
             return ollama_api.get_model_list(request_timeout=3.0)
@@ -826,7 +805,7 @@ def rerender_current_audio(
 
 
 def rerender_saved_generation(soundfont_choice, generation_id):
-    """Do the work of rerender_current_audio; returns (audio, status)."""
+    """Keep the current player audio if the saved MIDI cannot be re-rendered."""
     gen = get_generation(generation_id) if generation_id else None
     if gen is None:
         return gr.skip(), "No saved generation to re-render."
@@ -880,14 +859,7 @@ def get_prompt_editor_text():
 
 
 def save_prompts(loop_gen_text):
-    """This function saves any changes to the loop generation prompt to the text file.
-
-    Args:
-        loop_gen_text (str): The loop generation prompt text.
-
-    Returns:
-        str: A message indicating the status of the save operation.
-    """
+    """Replace the override atomically so readers never see a partial prompt."""
     PROMPT_OVERRIDE_PATH.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = None
     try:
@@ -940,41 +912,12 @@ def run_loop(
     ollama_num_ctx=None,
     gr_request: gr.Request | None = None,
 ):
-    """Run the loop generation process based on user inputs and selected model.
+    """Yield progress, then saved MIDI, then optional playback and history updates.
 
-    This is a generator function that yields progress updates while the API call runs
-    in a background thread. Gradio can stop waiting for the generator, but that does
-    not cancel the in-flight provider request.
-
-    Args:
-        key (str): The key for the loop that the user selects from the dropdown.
-        scale (str): The scale for the loop that the user selects from the Major/minor dropdown.
-        description (str): A description of the loop that the user input in the text box.
-        temp (float): The sampling temperature for the model that the user selects from the slider.
-        provider (str): The selected provider; Core routes the request to it.
-        model_choice (str): The model that the user selects from the dropdown.
-        use_thinking (bool): Whether to enable extended thinking for supported models.
-        effort (str): The reasoning effort level for models with effort options.
-         soundfont_choice (str): The selected SoundFont filename for audio rendering.
-        openai_key (str): The OpenAI API key that the user inputs in the text box.
-        gemini_key (str): The Gemini API key that the user inputs in the text box.
-        claude_key (str): The Claude API key that the user inputs in the text box.
-        openrouter_key (str): The OpenRouter API key that the user inputs in the text box.
-        ollama_num_ctx (int | None): Optional Ollama context window size; 0 or None
-            keeps Ollama's default. Sent only when provider is Ollama.
-
-    Yields:
-         tuple: (file_path, audio_path, visualization, status_message, stop_button_update,
-             generation_id, generation_running, rerender_update, history_update)
-             - intermediate yields show progress
-             and keep the stop-waiting control visible. Once Core returns, one yield
-             shows the MIDI and piano roll and hides the control; when audio is
-             available, a last yield adds the rendered audio. generation_running
-             stays True until the last yield, so a history load can say the
-             generation is still finishing. The last yield also updates Re-render
-             and the History list. Once a newer action owns the view, it
-             yields one update that changes nothing and stops; Core still saves
-             the MIDI, and audio already being rendered is still saved.
+    Stopping the wait does not cancel a dispatched request. Core can still save
+    MIDI, but audio starts only after the MIDI update. Keep generation_running
+    true through rendering so History can report unfinished work. If the view
+    changes, finish with a no-op because Gradio can replay the last update.
     """
     view = claim_view(gr_request)
     future = None
@@ -1021,7 +964,6 @@ def run_loop(
         def handle_progress(event):
             progress_events.put(event)
 
-        # Yield initial status and show the stop-waiting button.
         yield (
             None,
             None,
@@ -1072,7 +1014,6 @@ def run_loop(
                     gr.skip(),
                 )
 
-            # Get the result (will raise exception if the API call failed)
             result = future.result()
         finally:
             # Generator cancellation raises GeneratorExit at a yield. Do not wait for an
@@ -1145,7 +1086,6 @@ def run_loop(
                 logger.warning("Generation failed after the view moved on: %s", e)
             yield no_change(RUN_LOOP_OUTPUT_COUNT)
             return
-        # Catch any exception and yield the error message, hide the stop-waiting button.
         yield (
             None,
             None,
@@ -1356,17 +1296,7 @@ def unloaded_view(status, soundfont=None):
 
 
 def load_history_item(gen_id):
-    """Load a history item into the main view.
-
-    Args:
-        gen_id (str): The generation ID to load.
-
-    Returns:
-        tuple: (midi_path, audio_path, soundfont_update, visualization, status_message,
-               generation_id, rerender_update, key_update, scale_update, description_update, provider_update, model_update,
-               temperature_update, thinking_update, effort_update,
-               requested_temperature, requested_effort, reasoning_control, model_snapshot)
-    """
+    """Restore saved artifacts and form state, warning about unavailable choices."""
     if not gen_id:
         return unloaded_view("No generation selected")
 
@@ -1374,7 +1304,6 @@ def load_history_item(gen_id):
     if not gen:
         return unloaded_view(f"Generation {gen_id} not found")
 
-    # Check if files exist
     if not Path(gen.midi_path).exists():
         return unloaded_view(f"MIDI file not found: {gen.midi_path}", gen.soundfont)
 
@@ -1388,14 +1317,12 @@ def load_history_item(gen_id):
     control_updates = get_history_control_updates(gen)
     warnings.extend(control_updates.warnings)
 
-    # Load visualization
     try:
         midi = MidiFile(gen.midi_path)
         visualization = visualize_midi_plotly(midi)
     except Exception:
         visualization = empty_piano_roll()
 
-    # Get audio path if it exists
     audio_path = (
         gen.audio_path if gen.audio_path and Path(gen.audio_path).exists() else None
     )
@@ -1511,13 +1438,11 @@ def create_demo(playback_status=None):
     playback_available, _playback_error = playback_status
 
     with gr.Blocks(analytics_enabled=False) as demo:
-        # State for sidebar visibility
         sidebar_visible = gr.State(value=False)
         current_generation_id = gr.State(value=None)
         # True from Generate until run_loop's last yield; see loaded_history_status.
         generation_running = gr.State(value=False)
 
-        # Header with title centered on the original full-width layout
         with gr.Row(elem_classes=["app-header"]):
             gr.Markdown(
                 "<h1 class='center-title'>Conductor</h1>", elem_classes=["app-title"]
@@ -1529,11 +1454,8 @@ def create_demo(playback_status=None):
                 elem_classes=["history-toggle"],
             )
 
-        # Main content area with sidebar
         with gr.Row():
-            # Main content column
             with gr.Column(scale=3):
-                # Text to MIDI Tab for generating loops based on user input
                 with gr.Tab(label="Text to MIDI"):
                     gr.Markdown("Generate a loop based on your description.")
                     with gr.Row(), gr.Accordion("API Keys", open=False):
@@ -1639,20 +1561,17 @@ def create_demo(playback_status=None):
                             "Stop Waiting", variant="stop", visible=False
                         )
 
-                    # Output section
                     with gr.Row(), gr.Column():
                         # Download only: re-render works on saved generations.
                         prog_output = gr.File(
                             label="Download Generated MIDI", interactive=False
                         )
-                        # Audio playback component
                         audio_output = gr.Audio(
                             label="Playback",
                             type="filepath",
                             interactive=False,
                             loop=True,
                         )
-                        # Show playback status if not available
                         if not playback_available:
                             gr.Markdown(
                                 f"*{get_soundfont_status_message(default_soundfont)}*",
@@ -1768,11 +1687,9 @@ def create_demo(playback_status=None):
                         show_progress="hidden",
                     )
 
-                # Prompt Editor Tab to allow users to edit the system prompts used in the generation process
                 with gr.Tab(label="Prompt Editor"):
                     gr.Markdown("## Edit System Prompt")
                     loop_gen_text = get_prompt_editor_text()
-                    # Create text boxes for the user to edit the prompts
                     gr.Markdown("### Loop Generation Prompt")
                     gr.Markdown(
                         "This prompt is used to generate the loop based on the description."
@@ -1780,14 +1697,12 @@ def create_demo(playback_status=None):
                     loop_gen_input = gr.Textbox(lines=30, value=loop_gen_text)
                     save_button = gr.Button("Save Prompt")
                     save_status = gr.Textbox(label="Status", interactive=False)
-                    # When the user clicks the save button, save the current prompts in the textboxes to the text files
                     save_button.click(
                         save_prompts,
                         inputs=[loop_gen_input],
                         outputs=[save_status],
                     )
 
-            # History sidebar (initially hidden)
             with gr.Column(
                 scale=1,
                 # Room for the model line beside the radio and label padding.
@@ -1813,7 +1728,6 @@ def create_demo(playback_status=None):
                     elem_classes=["history-list"],
                 )
 
-        # History sidebar toggle
         history_toggle_event = history_toggle_btn.click(
             toggle_history_sidebar,
             inputs=[sidebar_visible, history_list, history_status],
@@ -1830,8 +1744,6 @@ def create_demo(playback_status=None):
         )
         history_toggle_event.then(fn=None, js=PIANO_ROLL_RESIZE_JS, queue=False)
 
-        # When the user clicks the button, run the loop generation function based on the current inputs.
-        # Capture the event so the stop-waiting button can detach the UI from the in-flight request.
         # The newest action owns the view (see claim_view), so a running
         # re-render goes quiet on its own. No cancels: Gradio sends a click's
         # cancels only after its step finishes, so a cancel here would stop a
@@ -1876,7 +1788,6 @@ def create_demo(playback_status=None):
                 error_message,
             ],
         )
-        # Stop Waiting detaches the UI from the API response wait and hides itself.
         stop_waiting_button.click(
             stop_waiting,
             outputs=[

@@ -23,15 +23,14 @@ from conductor_core import (
 from conductor_core.music import get_loop_prompt, get_model_info
 from conductor_core.playback import (
     add_soundfont_search_dir,
-    get_default_soundfont,
     get_playback_status_message,
     is_playback_available,
-    list_soundfonts,
     midi_to_mp3,
 )
 from conductor_core.storage import FilesystemArtifactStore
 from mido import MidiFile
 
+from conductor_main import playback_controls
 from conductor_main.generation_controls import (
     DEFAULT_TEMPERATURE,
     KEY_CHOICES,
@@ -167,80 +166,6 @@ def delete_generation(gen_id):
     return HISTORY_STORE.delete_generation(gen_id)
 
 
-def get_soundfont_choices():
-    """Get the available SoundFont filenames for the UI."""
-    return list_soundfonts()
-
-
-def get_selected_soundfont(soundfont_choice=None):
-    """Normalize the selected SoundFont for the UI."""
-    soundfonts = get_soundfont_choices()
-    if not soundfonts:
-        return None
-
-    if soundfont_choice:
-        requested_name = Path(soundfont_choice).name
-        if requested_name in soundfonts:
-            return requested_name
-
-    default_soundfont = get_default_soundfont()
-    if default_soundfont:
-        default_soundfont_name = Path(default_soundfont).name
-        if default_soundfont_name in soundfonts:
-            return default_soundfont_name
-
-    return soundfonts[0]
-
-
-def get_soundfont_dropdown_update(soundfont_choice=None):
-    """Build a dropdown update for the current SoundFont selection."""
-    return gr.update(
-        choices=get_soundfont_choices(),
-        value=get_selected_soundfont(soundfont_choice),
-    )
-
-
-def has_active_rerender_target(midi_path):
-    """Return whether the UI currently has a MIDI file available to rerender."""
-    return bool(midi_path and Path(midi_path).exists())
-
-
-def rerender_available(soundfont_choice=None, midi_path=None):
-    """Return whether rerendering should be enabled for the current UI state."""
-    selected_soundfont = get_selected_soundfont(soundfont_choice)
-    playback_available, _ = is_playback_available(selected_soundfont)
-    return (
-        playback_available
-        and selected_soundfont is not None
-        and has_active_rerender_target(midi_path)
-    )
-
-
-def get_rerender_button_update(soundfont_choice=None, midi_path=None):
-    """Build a button update for the current rerender availability."""
-    return gr.update(interactive=rerender_available(soundfont_choice, midi_path))
-
-
-def get_soundfont_status_message(soundfont_choice=None):
-    """Build the status text for the current SoundFont and playback state."""
-    selected_soundfont = get_selected_soundfont(soundfont_choice)
-    playback_available, playback_error = is_playback_available(selected_soundfont)
-
-    if playback_available and selected_soundfont:
-        return f"Found {len(get_soundfont_choices())} SoundFonts. Selected {selected_soundfont}."
-
-    return f"Audio unavailable. {playback_error or 'Check audio setup.'}"
-
-
-def refresh_soundfont_controls(soundfont_choice=None, midi_path=None):
-    """Refresh SoundFont UI controls from the filesystem."""
-    return (
-        get_soundfont_dropdown_update(soundfont_choice),
-        get_rerender_button_update(soundfont_choice, midi_path),
-        get_soundfont_status_message(soundfont_choice),
-    )
-
-
 # Failures a render can raise; AudioCommitRecoveryError is an OSError.
 AUDIO_RENDER_ERRORS = (
     AudioRenderingError,
@@ -330,9 +255,11 @@ def rerender_saved_generation(soundfont_choice, generation_id):
     if not Path(gen.midi_path).exists():
         return gr.skip(), f"MIDI file not found: {gen.midi_path}"
 
-    selected_soundfont = get_selected_soundfont(soundfont_choice)
+    selected_soundfont = playback_controls.get_selected_soundfont(soundfont_choice)
     if not selected_soundfont:
-        return gr.skip(), get_soundfont_status_message(soundfont_choice)
+        return gr.skip(), playback_controls.get_soundfont_status_message(
+            soundfont_choice
+        )
 
     if (
         gen.soundfont == selected_soundfont
@@ -439,7 +366,7 @@ def run_loop(
     view = claim_view(gr_request)
     future = None
     try:
-        selected_soundfont = get_selected_soundfont(soundfont_choice)
+        selected_soundfont = playback_controls.get_selected_soundfont(soundfont_choice)
         credentials = ProviderCredentials(
             openai_api_key=openai_key.strip()
             if openai_key and openai_key.strip()
@@ -546,11 +473,13 @@ def run_loop(
 
         visualization = visualize_midi_plotly(MidiFile(result.midi_path))
         warnings = list(result.warnings)
-        render_audio = rerender_available(soundfont_choice, result.midi_path)
+        render_audio = playback_controls.rerender_available(
+            soundfont_choice, result.midi_path
+        )
         if not render_audio:
             warnings.append(
                 "Audio rendering was skipped. "
-                + get_soundfont_status_message(soundfont_choice)
+                + playback_controls.get_soundfont_status_message(soundfont_choice)
             )
 
         if not owns_view(gr_request, view):
@@ -647,7 +576,10 @@ def finished_generation_view(soundfont_choice, midi_path):
     cancelled event's .then steps at once with stale inputs. The refreshed list
     has no selection, so the previous loop can be selected again.
     """
-    return get_rerender_button_update(soundfont_choice, midi_path), refresh_history()
+    return (
+        playback_controls.get_rerender_button_update(soundfont_choice, midi_path),
+        refresh_history(),
+    )
 
 
 def toggle_history_sidebar(is_visible, selected_id, status=None):
@@ -786,11 +718,11 @@ def unloaded_view(status, soundfont=None):
     return (
         None,
         None,
-        get_soundfont_dropdown_update(soundfont),
+        playback_controls.get_soundfont_dropdown_update(soundfont),
         empty_piano_roll(),
         status,
         None,
-        get_rerender_button_update(soundfont, None),
+        playback_controls.get_rerender_button_update(soundfont, None),
         *(gr.update() for _ in range(12)),
     )
 
@@ -811,7 +743,7 @@ def load_history_item(gen_id):
     saved_soundfont = gen.soundfont
     if saved_soundfont:
         saved_soundfont_name = Path(gen.soundfont).name
-        if saved_soundfont_name not in get_soundfont_choices():
+        if saved_soundfont_name not in playback_controls.get_soundfont_choices():
             warnings.append(f"Missing SoundFont: {saved_soundfont_name}.")
 
     control_updates = get_history_control_updates(gen)
@@ -831,19 +763,21 @@ def load_history_item(gen_id):
     # enabled; otherwise name what blocks it.
     if audio_path is None:
         warnings.append("No saved audio.")
-        if rerender_available(saved_soundfont, gen.midi_path):
+        if playback_controls.rerender_available(saved_soundfont, gen.midi_path):
             warnings.append("Click Re-render Audio to create it.")
         else:
-            warnings.append(get_soundfont_status_message(saved_soundfont))
+            warnings.append(
+                playback_controls.get_soundfont_status_message(saved_soundfont)
+            )
 
     return (
         gen.midi_path,
         audio_path,
-        get_soundfont_dropdown_update(saved_soundfont),
+        playback_controls.get_soundfont_dropdown_update(saved_soundfont),
         visualization,
         " ".join(warnings),
         gen.id,
-        get_rerender_button_update(saved_soundfont, gen.midi_path),
+        playback_controls.get_rerender_button_update(saved_soundfont, gen.midi_path),
         *control_updates.as_tuple(),
     )
 
@@ -865,7 +799,7 @@ def delete_history_item(
             gr.update(),
             gr.update(),
             gr.skip(),
-            get_rerender_button_update(soundfont_choice, midi_path),
+            playback_controls.get_rerender_button_update(soundfont_choice, midi_path),
         )
 
     success = delete_generation(gen_id)
@@ -880,7 +814,7 @@ def delete_history_item(
         None if deleted_active else gr.update(),
         empty_piano_roll() if deleted_active else gr.update(),
         None if deleted_active else gr.skip(),
-        get_rerender_button_update(
+        playback_controls.get_rerender_button_update(
             soundfont_choice, None if deleted_active else midi_path
         ),
     )
@@ -893,11 +827,6 @@ def refresh_history(selected_id=None):
         selected_id if any(value == selected_id for _, value in choices) else None
     )
     return gr.update(choices=choices, value=selection)
-
-
-def rewind_playback():
-    """Rewind paused audio so the next Play starts from the beginning."""
-    return gr.update(playback_position=0)
 
 
 # Runs in the browser on a History click, before the load request is sent.
@@ -931,7 +860,7 @@ PIANO_ROLL_RESIZE_JS = """
 
 def create_demo(playback_status=None):
     """Build and return the Gradio demo."""
-    default_soundfont = get_selected_soundfont()
+    default_soundfont = playback_controls.get_selected_soundfont()
     if playback_status is None:
         playback_status = is_playback_available(default_soundfont)
 
@@ -1074,13 +1003,13 @@ def create_demo(playback_status=None):
                         )
                         if not playback_available:
                             gr.Markdown(
-                                f"*{get_soundfont_status_message(default_soundfont)}*",
+                                f"*{playback_controls.get_soundfont_status_message(default_soundfont)}*",
                                 elem_classes=["warning-text"],
                             )
 
                     with gr.Row(equal_height=False):
                         soundfont_input = gr.Dropdown(
-                            choices=get_soundfont_choices(),
+                            choices=playback_controls.get_soundfont_choices(),
                             label="SoundFont",
                             value=default_soundfont,
                             interactive=True,
@@ -1089,7 +1018,9 @@ def create_demo(playback_status=None):
                             refresh_soundfonts_button = gr.Button("Refresh SoundFonts")
                             rerender_button = gr.Button(
                                 "Re-render Audio",
-                                interactive=rerender_available(default_soundfont, None),
+                                interactive=playback_controls.rerender_available(
+                                    default_soundfont, None
+                                ),
                                 elem_id="rerender-button",
                             )
 
@@ -1176,12 +1107,12 @@ def create_demo(playback_status=None):
                         outputs=[audio_output, error_message],
                     )
                     refresh_soundfonts_button.click(
-                        refresh_soundfont_controls,
+                        playback_controls.refresh_soundfont_controls,
                         inputs=[soundfont_input, prog_output],
                         outputs=[soundfont_input, rerender_button, error_message],
                     )
                     audio_output.pause(
-                        rewind_playback,
+                        playback_controls.rewind_playback,
                         outputs=[audio_output],
                         queue=False,
                         show_progress="hidden",
@@ -1453,7 +1384,7 @@ def main(argv=None):
         format="%(asctime)s - %(levelname)s - %(message)s",
     )
 
-    default_soundfont = get_selected_soundfont()
+    default_soundfont = playback_controls.get_selected_soundfont()
     playback_status = is_playback_available(default_soundfont)
     playback_available, _ = playback_status
     if not playback_available:

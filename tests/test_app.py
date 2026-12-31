@@ -12,7 +12,7 @@ from conductor_core.errors import ProviderConnectionError
 from conductor_core.music import get_model_info
 from gradio.state_holder import SessionState
 
-from conductor_main import app, generation_controls
+from conductor_main import app, generation_controls, playback_controls
 
 PRODUCTION_HISTORY_STORE = app.HISTORY_STORE
 # Core rejects requests for models it does not register under the provider.
@@ -29,13 +29,19 @@ def test_run_loop_passes_ui_configuration_to_core(monkeypatch, tmp_path):
     midi_path = tmp_path / "loop.mid"
     midi_path.write_bytes(b"midi")
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
     monkeypatch.setattr(app, "load_app_prompt_override", lambda: "override prompt")
     monkeypatch.setattr(app, "MidiFile", lambda path: "midi")
     monkeypatch.setattr(app, "visualize_midi_plotly", lambda midi: "viz")
-    monkeypatch.setattr(app, "rerender_available", lambda choice, midi: False)
     monkeypatch.setattr(
-        app, "get_soundfont_status_message", lambda choice: "Audio unavailable."
+        playback_controls, "rerender_available", lambda choice, midi: False
+    )
+    monkeypatch.setattr(
+        playback_controls,
+        "get_soundfont_status_message",
+        lambda choice: "Audio unavailable.",
     )
 
     class FakeEngine:
@@ -103,7 +109,9 @@ def test_run_loop_passes_ui_configuration_to_core(monkeypatch, tmp_path):
 
 def test_run_loop_reports_core_generation_errors(monkeypatch):
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
 
     class FailingEngine:
         def __init__(self, config):
@@ -138,7 +146,9 @@ def test_run_loop_reports_core_generation_errors(monkeypatch):
 
 def test_run_loop_reports_a_loop_core_could_not_save(monkeypatch, capsys):
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
 
     class UnsavedEngine:
         def __init__(self, config):
@@ -185,12 +195,18 @@ def test_run_loop_returns_without_waiting_out_the_poll_timeout(monkeypatch, tmp_
     midi_path = tmp_path / "loop.mid"
     midi_path.write_bytes(b"midi")
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: None)
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: None
+    )
     monkeypatch.setattr(app, "MidiFile", lambda path: "midi")
     monkeypatch.setattr(app, "visualize_midi_plotly", lambda midi: "viz")
-    monkeypatch.setattr(app, "rerender_available", lambda choice, midi: False)
     monkeypatch.setattr(
-        app, "get_soundfont_status_message", lambda choice: "Audio unavailable."
+        playback_controls, "rerender_available", lambda choice, midi: False
+    )
+    monkeypatch.setattr(
+        playback_controls,
+        "get_soundfont_status_message",
+        lambda choice: "Audio unavailable.",
     )
 
     class QuickEngine:
@@ -245,8 +261,12 @@ def _run_saved_generation(monkeypatch, render, gr_request=None, during_call=None
     """
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
     monkeypatch.setattr(app.gr, "skip", lambda: "skip")
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
-    monkeypatch.setattr(app, "rerender_available", lambda choice, midi: True)
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
+    monkeypatch.setattr(
+        playback_controls, "rerender_available", lambda choice, midi: True
+    )
     monkeypatch.setattr(app, "MidiFile", lambda path: "midi")
     monkeypatch.setattr(app, "visualize_midi_plotly", lambda midi: "viz")
     outputs = []
@@ -427,7 +447,9 @@ def test_run_loop_close_does_not_wait_for_in_flight_provider_call(monkeypatch):
     close_finished = Event()
 
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
 
     class SlowEngine:
         def __init__(self, config):
@@ -471,23 +493,6 @@ def test_run_loop_close_does_not_wait_for_in_flight_provider_call(monkeypatch):
         assert provider_finished.wait(timeout=1)
         if closer is not None:
             closer.join(timeout=1)
-
-
-def test_get_selected_soundfont_prefers_requested_choice(monkeypatch):
-    monkeypatch.setattr(
-        app,
-        "get_soundfont_choices",
-        lambda: ["FM-Piano1 20190916.sf2", "custom.sf2"],
-    )
-    monkeypatch.setattr(
-        app,
-        "get_default_soundfont",
-        lambda: str(Path("soundfonts") / "FM-Piano1 20190916.sf2"),
-    )
-
-    selected_soundfont = app.get_selected_soundfont("custom.sf2")
-
-    assert selected_soundfont == "custom.sf2"
 
 
 def test_default_model_is_the_newest_default_provider_model():
@@ -548,10 +553,14 @@ def test_hidden_effort_inputs_pass_gradio_preprocessing(
         generation_controls.ollama_api, "get_model_list", lambda request_timeout: []
     )
     monkeypatch.setattr(app, "load_history", list)
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: None)
-    monkeypatch.setattr(app, "get_soundfont_choices", list)
-    monkeypatch.setattr(app, "rerender_available", lambda *args: False)
-    monkeypatch.setattr(app, "get_soundfont_status_message", lambda *args: "disabled")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: None
+    )
+    monkeypatch.setattr(playback_controls, "get_soundfont_choices", list)
+    monkeypatch.setattr(playback_controls, "rerender_available", lambda *args: False)
+    monkeypatch.setattr(
+        playback_controls, "get_soundfont_status_message", lambda *args: "disabled"
+    )
     demo = app.create_demo(playback_status=(False, "disabled"))
     state = SessionState(demo)
     generate = next(fn for fn in demo.fns.values() if fn.fn is app.run_loop)
@@ -732,7 +741,9 @@ def test_run_loop_passes_ollama_context_size_to_core(monkeypatch, tmp_path):
     captured = {}
     midi_path = _write_binary_file(tmp_path / "loop.mid")
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: None)
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: None
+    )
     monkeypatch.setattr(app, "MidiFile", lambda path: "midi")
     monkeypatch.setattr(app, "visualize_midi_plotly", lambda midi: "viz")
 
@@ -883,7 +894,9 @@ def test_rerender_current_audio_skips_existing_matching_soundfont(
     monkeypatch, saved_audio_generation
 ):
     gen = saved_audio_generation
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "old.sf2")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "old.sf2"
+    )
 
     def fail_render(*args, **kwargs):
         raise AssertionError(
@@ -900,7 +913,9 @@ def test_rerender_current_audio_skips_existing_matching_soundfont(
 
 @pytest.mark.parametrize("generation_id", [None, "20990101_000000_000000"])
 def test_rerender_current_audio_requires_saved_generation(monkeypatch, generation_id):
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
 
     def fail_render(*args, **kwargs):
         raise AssertionError("only saved generations are rendered")
@@ -936,7 +951,9 @@ def test_rerender_current_audio_renders_the_saved_midi_of_the_active_generation(
     gen = saved_audio_generation
     rendered_midi = []
 
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
 
     def render(midi_path, output_path, soundfont_name):
         rendered_midi.append(midi_path)
@@ -966,7 +983,9 @@ def test_rerender_result_is_dropped_once_a_newer_action_owns_the_view(
 ):
     gen = saved_audio_generation
     browser = SimpleNamespace(session_hash="session")
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
 
     def render(midi_path, output_path, soundfont_name):
         app.claim_view(browser)  # A History load or Generate mid-render.
@@ -1011,7 +1030,9 @@ def test_rerender_current_audio_reports_and_logs_core_rendering_error(
 ):
     gen = saved_audio_generation
 
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
 
     def fail_render(*args, **kwargs):
         _write_binary_file(Path(kwargs["output_path"]), b"partial render")
@@ -1037,8 +1058,12 @@ def test_rerender_current_audio_preserves_state_on_store_failure(
     monkeypatch, saved_audio_generation, failure
 ):
     gen = saved_audio_generation
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
-    monkeypatch.setattr(app, "is_playback_available", lambda choice=None: (True, None))
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
+    monkeypatch.setattr(
+        playback_controls, "is_playback_available", lambda choice=None: (True, None)
+    )
 
     def fail_stage(gen_id):
         raise failure
@@ -1049,7 +1074,9 @@ def test_rerender_current_audio_preserves_state_on_store_failure(
         str(failure),
     )
     assert (
-        app.get_rerender_button_update("custom.sf2", gen.midi_path)["interactive"]
+        playback_controls.get_rerender_button_update("custom.sf2", gen.midi_path)[
+            "interactive"
+        ]
         is True
     )
 
@@ -1059,7 +1086,9 @@ def test_rerender_commit_failure_keeps_current_audio(
     monkeypatch, saved_audio_generation, rollback_fails
 ):
     gen = saved_audio_generation
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "custom.sf2")
+    monkeypatch.setattr(
+        playback_controls, "get_selected_soundfont", lambda choice=None: "custom.sf2"
+    )
     monkeypatch.setattr(
         app,
         "midi_to_mp3",
@@ -1115,10 +1144,12 @@ def test_load_history_item_warns_when_saved_soundfont_is_missing(monkeypatch, tm
     google_model = next(iter(generation_controls.get_model_info()["models"]["Google"]))
 
     monkeypatch.setattr(
-        app, "get_soundfont_choices", lambda: ["FM-Piano1 20190916.sf2", "new.sf2"]
+        playback_controls,
+        "get_soundfont_choices",
+        lambda: ["FM-Piano1 20190916.sf2", "new.sf2"],
     )
     monkeypatch.setattr(
-        app,
+        playback_controls,
         "get_default_soundfont",
         lambda: str(Path("soundfonts") / "FM-Piano1 20190916.sf2"),
     )
@@ -1143,7 +1174,9 @@ def test_load_history_item_warns_when_saved_soundfont_is_missing(monkeypatch, tm
     monkeypatch.setattr(app, "MidiFile", lambda path: object())
     monkeypatch.setattr(app, "visualize_midi_plotly", lambda midi: "viz")
     monkeypatch.setattr(
-        app, "is_playback_available", lambda soundfont_name=None: (True, None)
+        playback_controls,
+        "is_playback_available",
+        lambda soundfont_name=None: (True, None),
     )
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
 
@@ -1245,10 +1278,10 @@ def test_load_history_item_reports_missing_audio_from_real_store(
             audio_render_succeeded=False,
         )
 
-    monkeypatch.setattr(app, "get_soundfont_choices", lambda: soundfonts)
-    monkeypatch.setattr(app, "get_default_soundfont", lambda: "old.sf2")
+    monkeypatch.setattr(playback_controls, "get_soundfont_choices", lambda: soundfonts)
+    monkeypatch.setattr(playback_controls, "get_default_soundfont", lambda: "old.sf2")
     monkeypatch.setattr(
-        app,
+        playback_controls,
         "is_playback_available",
         lambda soundfont_name=None: (playback_error is None, playback_error),
     )
@@ -1269,10 +1302,12 @@ def test_load_history_item_error_paths_preserve_parameter_controls(
     monkeypatch, tmp_path
 ):
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-    monkeypatch.setattr(app, "get_soundfont_choices", list)
-    monkeypatch.setattr(app, "get_default_soundfont", lambda: None)
+    monkeypatch.setattr(playback_controls, "get_soundfont_choices", list)
+    monkeypatch.setattr(playback_controls, "get_default_soundfont", lambda: None)
     monkeypatch.setattr(
-        app, "is_playback_available", lambda soundfont_name=None: (False, None)
+        playback_controls,
+        "is_playback_available",
+        lambda soundfont_name=None: (False, None),
     )
 
     monkeypatch.setattr(app, "get_generation", lambda gen_id: None)
@@ -1292,74 +1327,6 @@ def test_load_history_item_error_paths_preserve_parameter_controls(
     for result in (no_selection, not_found, missing_midi):
         assert len(result) == 19
         assert result[-12:] == ({},) * 12
-
-
-def test_refresh_soundfont_controls_updates_dropdown_choices(monkeypatch):
-    midi_path = _write_binary_file(Path("active.mid"))
-
-    monkeypatch.setattr(
-        app, "get_soundfont_choices", lambda: ["FM-Piano1 20190916.sf2", "new.sf2"]
-    )
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "new.sf2")
-    monkeypatch.setattr(
-        app, "is_playback_available", lambda soundfont_name=None: (True, None)
-    )
-    monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-
-    try:
-        dropdown_update, rerender_update, status_message = (
-            app.refresh_soundfont_controls(
-                "new.sf2",
-                str(midi_path),
-            )
-        )
-
-        assert dropdown_update["choices"] == ["FM-Piano1 20190916.sf2", "new.sf2"]
-        assert dropdown_update["value"] == "new.sf2"
-        assert rerender_update["interactive"] is True
-        assert status_message == "Found 2 SoundFonts. Selected new.sf2."
-    finally:
-        midi_path.unlink(missing_ok=True)
-
-
-def test_refresh_soundfont_controls_shows_concise_dependency_status(monkeypatch):
-    monkeypatch.setattr(
-        app, "get_soundfont_choices", lambda: ["FM-Piano1 20190916.sf2", "new.sf2"]
-    )
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "new.sf2")
-    monkeypatch.setattr(
-        app,
-        "is_playback_available",
-        lambda soundfont_name=None: (
-            False,
-            "FluidSynth is not installed or not in PATH",
-        ),
-    )
-    monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-
-    dropdown_update, rerender_update, status_message = app.refresh_soundfont_controls(
-        "new.sf2", None
-    )
-
-    assert dropdown_update["choices"] == ["FM-Piano1 20190916.sf2", "new.sf2"]
-    assert dropdown_update["value"] == "new.sf2"
-    assert rerender_update["interactive"] is False
-    assert (
-        status_message
-        == "Audio unavailable. FluidSynth is not installed or not in PATH"
-    )
-
-
-def test_get_rerender_button_update_requires_active_midi(monkeypatch):
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "new.sf2")
-    monkeypatch.setattr(
-        app, "is_playback_available", lambda soundfont_name=None: (True, None)
-    )
-    monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-
-    rerender_update = app.get_rerender_button_update("new.sf2", None)
-
-    assert rerender_update["interactive"] is False
 
 
 def test_history_choices_show_context_in_newest_first_order(monkeypatch):
@@ -1460,9 +1427,13 @@ def test_delete_requires_confirmation_and_clears_loaded_artifacts(
         app, "delete_generation", lambda gen_id: deleted.append(gen_id) or True
     )
     monkeypatch.setattr(app, "get_history_choices", lambda: [("remaining", "gen_2")])
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "new.sf2")
     monkeypatch.setattr(
-        app, "is_playback_available", lambda soundfont_name=None: (True, None)
+        playback_controls, "get_selected_soundfont", lambda choice=None: "new.sf2"
+    )
+    monkeypatch.setattr(
+        playback_controls,
+        "is_playback_available",
+        lambda soundfont_name=None: (True, None),
     )
     monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
 
@@ -1622,21 +1593,6 @@ def test_history_choices_pair_model_with_reasoning_details(monkeypatch):
     assert "toggle-off-model (" not in rendered_history
 
 
-def test_refresh_soundfont_controls_stays_disabled_after_active_delete(monkeypatch):
-    monkeypatch.setattr(
-        app, "get_soundfont_choices", lambda: ["FM-Piano1 20190916.sf2", "new.sf2"]
-    )
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda choice=None: "new.sf2")
-    monkeypatch.setattr(
-        app, "is_playback_available", lambda soundfont_name=None: (True, None)
-    )
-    monkeypatch.setattr(app.gr, "update", lambda **kwargs: kwargs)
-
-    _, rerender_update, _ = app.refresh_soundfont_controls("new.sf2", None)
-
-    assert rerender_update["interactive"] is False
-
-
 def test_history_toggle_resizes_piano_roll_after_sidebar_update():
     demo = app.create_demo(playback_status=(True, None))
     dependencies = demo.config["dependencies"]
@@ -1714,7 +1670,7 @@ def test_audio_playback_rewinds_on_pause():
     assert dependency["outputs"] == [audio["id"]]
     # Unqueued so the rewind is not held behind a running generation.
     assert dependency["queue"] is False
-    assert app.rewind_playback()["playback_position"] == 0
+    assert playback_controls.rewind_playback()["playback_position"] == 0
 
 
 def test_history_sidebar_uses_one_selector_and_confirmed_delete():
@@ -1999,7 +1955,7 @@ def launch_main(monkeypatch, tmp_path):
     monkeypatch.setattr(
         app, "HISTORY_STORE", SimpleNamespace(artifact_root=str(artifact_root))
     )
-    monkeypatch.setattr(app, "get_selected_soundfont", lambda: None)
+    monkeypatch.setattr(playback_controls, "get_selected_soundfont", lambda: None)
     monkeypatch.setattr(
         app, "is_playback_available", lambda soundfont=None: (True, None)
     )

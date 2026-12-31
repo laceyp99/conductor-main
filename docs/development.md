@@ -3,12 +3,13 @@
 ## Client boundary
 
 The `conductor-main` command calls `conductor_main.app:main`. The code is in
-`src/conductor_main/`. `app.py` imports the other two modules, never the reverse.
+`src/conductor_main/`. `app.py` imports the other modules, never the reverse.
 
 | Module | What belongs there |
 | --- | --- |
-| `app.py` | Layout and event wiring, generation, History, playback, prompt editing, data paths and launch |
+| `app.py` | Layout and event wiring, generation, History, audio rendering, prompt editing, data paths and launch |
 | `generation_controls.py` | Key, provider, model, temperature and reasoning controls, including restoring them from a saved loop |
+| `playback_controls.py` | SoundFont selection, playback status and whether **Re-render Audio** is available |
 | `visualization.py` | The Plotly piano roll |
 
 The client should be replaceable. Delegate generation to Conductor Core's
@@ -33,11 +34,13 @@ uv build
 ```
 
 The tests run without live provider requests or external audio tools.
-`tests/conftest.py` keeps every test away from your saved data and local Ollama
-models. `tests/test_app.py` covers `app.py` and the wired page,
+`tests/conftest.py` keeps every test away from your saved data, SoundFonts
+and local Ollama models. `tests/test_app.py` covers `app.py` and the wired page,
 `tests/test_generation_controls.py` covers the form controls,
-`tests/test_visualization.py` covers the piano roll, `tests/test_package_boundary.py` checks imports and
-`tests/test_security.py` checks file access. One Windows check requires
+`tests/test_playback_controls.py` covers the SoundFont and playback controls,
+`tests/test_visualization.py` covers the piano roll,
+`tests/test_package_boundary.py` checks imports and `tests/test_security.py`
+checks file access. One Windows check requires
 Python 3.13 or newer. To run it separately on Windows, use
 `uv run --locked --python 3.13 --extra dev pytest -q tests/test_security.py`.
 

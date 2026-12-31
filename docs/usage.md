@@ -12,6 +12,10 @@ The four-bar piano roll and **Download Generated MIDI** appear before
 [playback](audio-and-data.md#playback) finishes rendering. If rendering fails,
 check **Status**. You can still download the MIDI.
 
+If the model returns a loop that cannot be saved, **Status** explains why and
+nothing is added to History. The request may still have cost money; the
+terminal shows the cost.
+
 ## Model controls
 
 Switching providers selects a model from the new provider. Available controls

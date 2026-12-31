@@ -1,12 +1,11 @@
-# Conductor Main Documentation
+# Conductor Main
 
-**Conductor Main** provides a browser-based workflow for generating, auditioning, visualizing, editing, and revisiting four-bar MIDI loops created with AI foundation models.
+Conductor Main generates four-bar MIDI loops in 4/4 at 120 BPM. You can
+download the MIDI even if your machine cannot render audio.
 
-## Documentation Overview
-
-- [Getting Started](getting-started.md): Installation, running the app, and provider API key configuration.
-- [Usage Guide](usage.md): How to generate loops, model-specific controls, prompt overrides, and "Stop Waiting" behavior.
-- [Audio & Data Management](audio-and-data.md): Data directory layouts, SoundFonts, audio rendering, and generation history.
-- [Development & Troubleshooting](development.md): Local development workflow, validation checks, troubleshooting common problems, and known limitations.
-
-For a short project overview, see the [repository README](https://github.com/laceyp99/conductor-main#readme).
+- **First run** · [Install the app and connect a provider](getting-started.md).
+- **Writing a loop** · [Try a description and choose model settings](usage.md).
+- **Listening** · [Set up playback or change the SoundFont](audio-and-data.md#playback).
+- **Returning to a project** · [Restore a loop from History](audio-and-data.md#history)
+  or [find the saved files](audio-and-data.md#data-directory).
+- **Contributing** · [Run the development checks](development.md).

@@ -1,68 +1,43 @@
-# Conductor Main Agent Guide
+# Conductor Main agent guide
 
-Treat this file as good defaults rather than hard rules; the developer's stated
-preferences in a session override anything here.
+Treat these instructions as defaults. The developer's instructions for the
+current session take precedence.
 
-## Scope
+Conductor Main is a local Gradio client for musicians sketching loops for a
+DAW. Protect saved work under `~/.conductor/main`. Keep credentials out of logs
+and metadata, and avoid unexpected provider charges.
 
-This repository owns the replaceable Gradio client: layout, callbacks, UI
-state, prompt editing, history presentation, and Plotly visualization.
-Generation orchestration, provider routing, MIDI conversion, persistence, and
-playback helpers belong to `conductor-core`.
+## Architecture
 
-## Who uses this
+Conductor Main is a replaceable Gradio client. Keep layout, callbacks, UI
+state, prompt editing and visualization here.
 
-Solo musicians and hobbyist producers running the app locally to sketch loops
-for a DAW. There is no hosted deployment and no multi-user data. Treat these as
-high severity: losing or corrupting `~/.conductor/main` contents, leaking API
-keys into logs or metadata, and silently spending provider credits.
-
-## Intent
-
-The client is deliberately replaceable. Every feature should still be
-expressible against `conductor-core` alone; if a change only makes sense with
-this UI, it probably belongs here, and if it would be useful to any other
-client, it probably belongs in Core. See the README "Features" list for the
-current feature set; do not add features that bypass Core's engine.
-
-## Key paths
-
-- `src/conductor_main/app.py`: Gradio layout and callback adaptation.
-- `src/conductor_main/visualization.py`: UI-specific piano-roll rendering.
-- `tests/test_app.py`: callback and UI behavior.
-- `tests/test_package_boundary.py`: client isolation checks.
+If a change would benefit another client, it probably belongs in Conductor
+Core. Delegate generation to `LoopGenerationEngine` and keep provider routing,
+MIDI conversion, persistence and playback helpers in Core.
 
 ## Working rules
 
-- Measure twice, cut once, and embody yagni principles.
-- Keep callbacks thin and delegate generation to `LoopGenerationEngine`.
-- Do not duplicate Core model metadata, provider routing, MIDI, or storage logic.
-- Keep provider/model controls metadata-driven.
-- Preserve optional audio behavior when FluidSynth or FFmpeg is unavailable.
-- Importing the package must not launch Gradio.
-- Do not make live provider calls during ordinary tests.
-- Do not commit API keys, prompt experiments, generations, or build output.
-- Keep relevant documentation in sync with behavior changes.
+- Measure twice, cut once. Follow YAGNI (you aren't gonna need it) and build
+  only what the current task requires.
+- Follow the [client boundary](docs/development.md#client-boundary). Keep
+  callbacks thin and derive provider and model controls from Core metadata.
+- Preserve MIDI generation and downloads when audio tools are missing.
+- Importing the package must never launch Gradio.
+- Keep tests isolated from personal data and live providers.
+- Keep user instructions in `docs/` in sync with behavior. Use the
+  [documentation index](docs/index.md) to find the relevant guide.
+- Never commit keys, prompt experiments, saved loops, build output or
+  workspace notes such as `plan.md` and `review.md`.
 
-## Stop hitting yourself
+## Validation and pull requests
 
-- Upgrading `conductor-core` usually changes model metadata; re-run the model
-  selector smoke test rather than trusting green tests.
-- Ruff line-length churn has caused rework before; run `ruff format` before
-  reviewing a diff, not after.
+Run `uv run --locked --extra dev ruff format` on changed Python
+files before reviewing the diff. Follow the
+[validation checklist](docs/development.md#validation) before every commit and
+the [browser checks](docs/development.md#browser-checks) for Core, callback or
+layout changes. Passing tests alone can miss changes to model metadata.
 
-## Validation
-
-Run the full validation in README "Development and validation" before every
-commit. Also smoke-test provider/model selectors and generation manually when
-callback or layout behavior changes.
-
-## Pull requests
-
-- Use Conventional Commit prefixes (`feat`, `fix`, `chore`, `docs`, `ci`) with
-  an optional scope such as `chore(deps)`.
-- Keep PR titles short and lowercase; describe the user-visible effect.
-- One concern per PR. A `conductor-core` version bump and the client changes
-  it requires ship together in the same PR; keep unrelated work out of it.
-- Do not commit `plan.md`, `review.md`, or other workspace artifacts.
-
+Use a short lowercase Conventional Commit title describing the user-visible
+effect. Keep each PR focused. Ship a Core bump and any required client
+adaptations together.

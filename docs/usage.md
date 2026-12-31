@@ -1,94 +1,59 @@
-# Usage Guide
+# Generate a loop
 
-## Generate a Loop
+In **Text to MIDI**, choose **Key** and **Scale**. Both go into the request
+automatically. Use **Description** for the instruments, rhythm and feel.
+For example, try this in A minor.
 
-1. Open the **Text to MIDI** tab.
-2. Choose the musical **Key** and **Scale**.
-3. Describe the musical idea, instrumentation, rhythm, or mood.
-4. Select a **Provider** and **Model**.
-5. Adjust the model controls that are visible.
-6. Select a SoundFont if audio playback is configured.
-7. Click **Generate Loop**.
+> Warm electric piano chords with syncopated accents. Keep the bass simple
+> and leave a gap on beat four of the last bar.
 
-The completed view provides:
+Choose a **Provider** and **Model**, then click **Generate Loop**.
+The four-bar piano roll and **Download Generated MIDI** appear before
+[playback](audio-and-data.md#playback) finishes rendering. If rendering fails,
+check **Status**. You can still download the MIDI.
 
-- **Download Generated MIDI**: Import the loop into a DAW.
-- **Playback**: Play rendered audio when audio synthesis succeeds. Pausing rewinds to the start; scrub while paused to play from another point.
-- **MIDI Visualization**: An interactive four-bar piano roll powered by Plotly. It shows an empty grid until a loop is generated or loaded.
-- **Status**: Concise feedback on provider, parsing, rendering, or configuration issues.
+If the model returns a loop that cannot be saved, **Status** explains why and
+nothing is added to History. The request may still have cost money; the
+terminal shows the cost.
 
-A useful description is specific without trying to reproduce the entire system prompt. For example:
+## Model controls
 
-```text
-warm neo-soul electric piano chords with syncopated upper extensions and a simple bass movement
-```
+Switching providers selects a model from the new provider. Available controls
+depend on the model.
 
-The selected key and scale are added to the request automatically.
+| Control | How to use it |
+| --- | --- |
+| **Temperature** | Adjust sampling when supported. If reasoning locks the slider, your previous value returns when the slider unlocks. |
+| **Reasoning** | The on/off choice carries over when switching directly between models with a toggle. |
+| **Reasoning Effort** | Choose a level. If `none` is absent, reasoning cannot be turned off. The app remembers your choice across models that support it. |
+| **Advanced Settings > Ollama Context Size** | Keep **Ollama default** or choose 1,024 to 262,144 tokens. The setting survives provider changes and applies only to Ollama. |
 
-### What happens during generation
+Models with no adjustable reasoning setting show neither reasoning control.
+If Ollama runs out of context, the prompt and response exceeded the available
+space. Reduce reasoning, increase the context size if memory allows, or choose
+a model with a larger context window.
 
-```mermaid
-flowchart LR
-    Input[Loop description and settings] --> UI[Conductor Main]
-    UI --> Core[Conductor Core generation engine]
-    Core --> Provider[Selected model provider]
-    Provider --> Core
-    Core --> Save[Save MIDI and generation metadata]
-    Save --> Visualize[Show MIDI download and piano roll]
-    Visualize --> Audio{Audio tools available?}
-    Audio -->|Yes| Render[Render and save playback audio]
-    Audio -->|No| MidiOnly[MIDI remains available]
-    Render --> Results[Completed view]
-    MidiOnly --> Results
-```
+When available, model labels show input and output prices per million tokens.
+Saved costs can be estimates based on token counts and model prices. OpenRouter
+can supply a reported cost. Check the provider's bill for actual charges.
 
-Conductor Main collects the settings and presents the results, while Core owns
-provider communication, structured response parsing, MIDI creation, persistence,
-and audio rendering. The MIDI download and piano roll appear as soon as Core
-saves the generation; the audio player fills in once rendering finishes. If
-rendering fails, the MIDI stays on screen and the **Status** box shows why.
+## Stop Waiting
 
-If the provider returns a loop but Core cannot save it, the **Status** box says
-the loop was generated but could not be saved, and why. The provider request may
-still have cost money; the terminal shows the cost. Nothing is added to History.
+**Stop Waiting** clears the view. **A request already sent can still finish
+and incur charges.** Check **History > Refresh** before submitting it again.
 
-## Model-Specific Controls
+| When you leave the generation | What gets saved if it succeeds |
+| --- | --- |
+| Click **Stop Waiting** or load another loop before the MIDI appears | MIDI without audio. Load the result from History and click **Re-render Audio** to add playback. |
+| Load another loop after the MIDI appears | Audio already rendering finishes on the original loop. The selected loop stays on screen. |
 
-Conductor Main reads Core's model metadata and adapts its controls when the provider or model changes. Ollama models use the capabilities Core reports for the selected model.
-
-| Control | Behavior |
-|---|---|
-| **Temperature** | Shown for models that accept sampling temperature. Models that require a fixed temperature while reasoning show that value, locked, while reasoning is on |
-| **Reasoning** | On/off toggle for models without effort levels that can turn reasoning off |
-| **Reasoning Effort** | Model-specific choices such as `none`, `minimal`, `low`, `high`, or `xhigh`. The selected level is always sent. `none` appears for every model that can turn reasoning off; otherwise the lowest level is the least reasoning the model allows |
-| **Ollama Context Size** | Under **Advanced Settings**, shown only for Ollama. Choose 1,024 to 262,144 tokens, or keep **Ollama default**. The selection is kept when you switch providers but is only sent to Ollama. Larger windows use more memory |
-
-Models that always reason and offer no effort levels show no reasoning control.
-
-Changing providers resets the model to a valid choice and refreshes dependent controls. Your temperature carries over between models, the reasoning effort you last picked carries over to any later model that offers that level, and the reasoning toggle carries over between models that have one. A hidden control is intentionally unavailable for that model rather than missing from the installation.
-
-Model labels show input and output prices per one million tokens when pricing metadata is available. The saved generation records the provider-reported cost; local Ollama generations normally have zero API cost.
+**Stop Waiting** disappears once the MIDI appears.
 
 ## Prompt Editor
 
-The **Prompt Editor** tab displays the current loop-generation system prompt. Saving creates or updates the app-owned override at `~/.conductor/main/Prompts/loop gen.txt`. Subsequent generations use that override instead of Core's packaged default.
+**Save Prompt** replaces the system prompt for subsequent generations.
+Keep the required output structure and timing conventions intact so the
+response can be parsed. Use **Description** for changes to a single loop.
 
-The prompt defines the structured loop contract, timing conventions, and broad musical guidance. Make targeted changes and keep the required output schema intact; an invalid or ambiguous schema can cause provider parsing failures.
-
-Deleting the override file returns the app to Core's packaged prompt.
-
-## Stop Waiting Behavior
-
-Generation runs in a background thread so Gradio can continue yielding status updates. **Stop Waiting** detaches the UI from the current wait, but it cannot cancel a provider request already in flight. It is hidden once the MIDI appears, since the provider call is over by then. The provider may still finish and incur cost after the UI stops displaying progress. A generation that finishes after you stop waiting is saved without audio; load it from History and click Re-render Audio to add it.
-
-Loading a loop from History while a generation is running works the same way: the loaded loop takes over the screen, and the generation is still saved without audio but isn't shown. If its MIDI was already on screen, its audio also finishes rendering and is saved. The History status says the new loop is still finishing; click **Refresh** to find it.
-
-```mermaid
-flowchart TD
-    Start[Generate Loop] --> Request[Provider request begins]
-    Request --> Waiting{Still waiting?}
-    Waiting -->|Provider finishes| Results[Show generated results]
-    Waiting -->|Stop Waiting clicked| Detached[UI stops showing progress]
-    Detached --> InFlight[Provider request may remain in flight]
-    InFlight --> Cost[Request may finish and incur cost]
-```
+To restore the packaged prompt, move `Prompts/loop gen.txt` out of the
+[data directory](audio-and-data.md#data-directory) and restart the app.

@@ -1,93 +1,91 @@
-# Audio & Data Management
+# Playback, history and files
 
-## Data Directory
+## Playback
 
-Conductor applications share a single user-accessible data root. By default, this client owns the `main` directory below that root:
-
-```text
-~/.conductor/main/
-├── generations/       # retained MIDI, audio, messages, and metadata
-├── Prompts/           # durable prompt overrides
-└── soundfonts/         # user-supplied SoundFonts
-```
-
-On Windows, `~` normally expands to `%USERPROFILE%`, so the same location is `%USERPROFILE%\.conductor\main`. These files survive repository, virtual environment, and package replacement. Back up `Prompts` and any user-supplied SoundFonts as durable user data. Generation history is kept until you delete it through the History sidebar, so remove old entries there when reclaiming space.
-
-### Location Precedence
-
-1. `CONDUCTOR_MAIN_DATA_DIR` selects this client's complete data directory;
-2. `CONDUCTOR_HOME` selects the shared suite root and this client appends `main`;
-3. the default is `~/.conductor/main`.
-
-`CONDUCTOR_MAIN_SOUNDFONT_DIR` independently overrides only the directory used for user-supplied SoundFonts. For example, PowerShell users can relocate the whole suite or just this client:
+Install FluidSynth and FFmpeg with MP3 encoding support. Both executables
+must be on `PATH` when you start the app. In PowerShell, check that both are
+visible in the terminal you use to launch it.
 
 ```powershell
-$env:CONDUCTOR_HOME = "D:\ConductorData"
-$env:CONDUCTOR_MAIN_DATA_DIR = "D:\ConductorData\custom-main"
-$env:CONDUCTOR_MAIN_SOUNDFONT_DIR = "D:\Music\SoundFonts"
+Get-Command fluidsynth, ffmpeg
 ```
 
-The most specific variable wins. Relative paths remain relative to the process working directory, while paths beginning with `~` expand to the user home.
+A SoundFont supplies the instrument sounds. Conductor Core includes a default.
+To add your own, put `.sf2` files in the [SoundFont directory](#data-directory)
+and click **Refresh SoundFonts**.
 
-```mermaid
-flowchart TD
-    Start[Resolve client data directory] --> Client{CONDUCTOR_MAIN_DATA_DIR set?}
-    Client -->|Yes| ClientPath[Use its value directly]
-    Client -->|No| Suite{CONDUCTOR_HOME set?}
-    Suite -->|Yes| SuitePath[Append main to CONDUCTOR_HOME]
-    Suite -->|No| Default[Use ~/.conductor/main]
+Select a SoundFont and click **Re-render Audio** to audition the saved MIDI
+without another provider request. Playback loops automatically. Pausing rewinds
+to the start. Scrub while paused to start elsewhere.
 
-    SoundFont[Resolve user SoundFont directory] --> Override{CONDUCTOR_MAIN_SOUNDFONT_DIR set?}
-    Override -->|Yes| SoundFontPath[Use its value directly]
-    Override -->|No| DataPath[Use soundfonts under resolved client data directory]
-```
+| Symptom | What to do |
+| --- | --- |
+| **No saved audio** | The MP3 is missing or was never rendered. Click **Re-render Audio**. |
+| **Audio unavailable** | Check the executables and SoundFont selection. Restart after changing `PATH`. MIDI download still works. |
+| Missing SoundFont | You can still play a saved MP3. Restore the SoundFont and refresh, or choose another and re-render. |
+| Render timeout | Check **Status** and the terminal. The pinned Core allows FluidSynth 3 seconds and FFmpeg 2 seconds. |
+| **Re-render could not be saved** | The previous MP3 and saved SoundFont are unchanged. The dropdown may still show the new choice. Retry or reload the loop to restore the saved selection. |
 
-## SoundFonts and Audio Playback
+Each successful re-render gets a new filename and replaces the old MP3.
+On Windows, an open file may remain accessible until a later re-render can
+remove it. A successful re-render also cleans up leftover MP3s from failed saves.
 
-The app discovers packaged and user-available `.sf2` SoundFonts through Core. Core ships the default SoundFont; drop additional `.sf2` files into the `~/.conductor/main/soundfonts/` directory (or the directory set by `CONDUCTOR_MAIN_SOUNDFONT_DIR`) to make them selectable.
+If you switch loops during a re-render, the result stays with the original
+loop. Reload that loop to hear it. Check the terminal for errors if you switched
+away. [Leaving a generation before audio starts](usage.md#stop-waiting) works
+differently.
 
-Audio rendering requires all of the following:
+## History
 
-1. FluidSynth installed and available on `PATH`;
-2. FFmpeg with MP3 encoding support installed and available on `PATH`;
-3. An available SoundFont.
+Open **History** to see saved loops, newest first. **Refresh** updates the
+list and keeps the selection if it still exists.
 
-Core gives FluidSynth synthesis and FFmpeg encoding 5 seconds each before reporting a rendering error.
+**Selecting a row immediately replaces unsaved edits** to the description and
+generation controls. It restores the MIDI, available audio, piano roll, key,
+scale, provider, model, temperature and reasoning settings. To reload the same
+row after editing, select another entry first.
 
-Use **Refresh SoundFonts** after adding a SoundFont while the app is running. Select a different SoundFont and click **Re-render Audio** to audition the current MIDI without regenerating it or making another provider call. Playback repeats automatically so the four-bar loop can be auditioned continuously.
+- A provider or model marked **unavailable** stays visible. Choose an available
+  model before generating again. Ollama entries trigger a fresh server check.
+- Older entries without reasoning settings show a warning and use defaults.
+  If an older entry recorded reasoning as off for a model that requires
+  an effort level, the app restores the lowest level.
 
-If the audio toolchain is unavailable, MIDI generation still succeeds. The app shows the setup problem and leaves playback empty.
+To remove a loop, select it, click **Delete...**, then **Confirm Delete**.
+This deletes its saved files and clears the loaded loop. Click **Cancel**,
+select another row or close History to back out.
 
-Re-rendering saved audio uses Core's staged commit so a failed render or a confirmed rollback preserves the previous audio and SoundFont metadata. Each successful re-render is saved under a new timestamped name, such as `loop-20261120_153012_123456.mp3`, so the player loads the new file instead of a cached copy. Core removes the replaced file after recording the new one; on Windows, a file still held open is removed on the next re-render instead. Errors appear in the **Status** box and the terminal running the app.
+## Data directory
 
-A re-render saves only to the loop it started on. If you load another loop from History or click **Generate Loop** before it finishes, it still saves, but the screen keeps showing the newer loop. Load the original loop again to hear the result. A render failure in that case is reported only in the terminal.
-
-If both the commit and its cleanup fail, Core leaves the saved audio and metadata untouched. The app keeps playing the current audio and SoundFont and shows "Re-render could not be saved" with the cause in the **Status** box. Re-rendering stays available; Core removes the leftover MP3 on the next successful re-render.
-
-## History and Saved Generations
-
-Click **History** to open the recent-generation sidebar. From there you can:
-
-- Select a generation from the list to restore it immediately. The selected row stays highlighted, and the status shows when loading succeeds. Generating a new loop clears the history selection;
-- Click **Delete...** to replace the action buttons with **Confirm Delete** and **Cancel**. Select another entry, click **Cancel**, or hide the sidebar to restore the usual buttons; confirm to remove the selected generation and its saved files;
-- **Refresh** the newest-first list after external changes. Selection remains if the generation still exists;
-- Inspect each entry on three lines: key, scale, and timestamp; model and reasoning setting; and the prompt, shortened with an ellipsis when it does not fit.
-
-Selecting an entry replaces the current audio, visualization, prompt, and generation controls, including unsaved edits. To restore the selected entry after editing controls, select another entry and then select it again. Selecting an entry for deletion also loads it; confirming deletion clears it from the main view.
-
-The app keeps every generation under its data directory until you delete it:
+The default directory is `~/.conductor/main` (`%USERPROFILE%\.conductor\main`
+on Windows). It survives app updates. Back up the files you want to keep.
+History persists until deleted.
 
 ```text
-~/.conductor/main/generations/
-└── gen_<id>/
+main/
+├── Prompts/loop gen.txt       Custom system prompt, if saved
+├── soundfonts/                Additional .sf2 files
+└── generations/gen_<id>/
     ├── loop.mid
-    ├── loop-<timestamp>.mp3  # each render saves under a new name
-    ├── messages.json
-    └── metadata.json
+    ├── loop-<timestamp>.mp3   Optional playback
+    ├── messages.json          Prompts and responses
+    └── metadata.json          Saved settings and file references
 ```
 
-Loading history restores its MIDI, saved audio, visualization, generation ID, SoundFont metadata, loop parameters, provider, model, temperature, and reasoning controls. The restored controls remain editable, so a historical setup can be adjusted before generating again.
+Set paths before launching. The app uses the first matching data location.
 
-Older history entries that did not record reasoning settings use the current model defaults and show a warning. Entries recorded with reasoning off on a model with effort levels restore that model's lowest level, which is what was sent. Saved providers or models that are no longer available remain visible with an unavailable label instead of being silently replaced. Missing SoundFonts are also identified while saved audio remains available.
+1. `CONDUCTOR_MAIN_DATA_DIR` specifies the entire client directory.
+2. `CONDUCTOR_HOME` specifies a shared root. The app appends `main`.
+3. Otherwise the app uses the default above.
 
-For Ollama history, the app checks the local service before marking the saved provider or model unavailable, then restores reasoning controls from the capabilities Core reports for that model.
+`CONDUCTOR_MAIN_SOUNDFONT_DIR` independently replaces the `soundfonts/` path.
+For example, keep history on one drive and use an existing SoundFont collection
+on another.
+
+```powershell
+$env:CONDUCTOR_MAIN_DATA_DIR = "D:\ConductorData\main"
+$env:CONDUCTOR_MAIN_SOUNDFONT_DIR = "E:\Music\SoundFonts"
+```
+
+Relative paths start at the working directory. A leading `~` expands to your
+home directory. Changing a path does not move existing files.

@@ -1,13 +1,14 @@
 """Isolation applied to every test."""
 
 import pytest
+from conductor_core import playback as core_playback
 
 from conductor_main import app, generation_controls
 
 
 @pytest.fixture(autouse=True)
 def isolated_app_data(monkeypatch, tmp_path):
-    """Keep UI callbacks away from personal history and saved prompts."""
+    """Keep UI callbacks away from personal history, prompts and SoundFonts."""
     data_dir = tmp_path / "app-data"
     monkeypatch.setattr(app, "APP_DATA_DIR", data_dir)
     monkeypatch.setattr(
@@ -18,6 +19,9 @@ def isolated_app_data(monkeypatch, tmp_path):
         "HISTORY_STORE",
         app.FilesystemArtifactStore(data_dir / "generations"),
     )
+    # Importing app registers the personal SoundFont directory with Core.
+    # Without it, only Core's packaged SoundFont is listed.
+    monkeypatch.setattr(core_playback, "_EXTRA_SOUNDFONT_DIRS", [])
 
 
 @pytest.fixture(autouse=True)

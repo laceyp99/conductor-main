@@ -2796,6 +2796,42 @@ def test_history_selection_pauses_rerender_then_loads(monkeypatch):
     assert done[-2:] == app.loaded_history_status("gen_1", generation_running=True)
 
 
+def test_view_callbacks_return_one_value_per_wired_output(monkeypatch):
+    demo = app.create_demo(playback_status=(True, None))
+    wired = {
+        dependency["api_name"]: len(dependency["outputs"])
+        for dependency in demo.config["dependencies"]
+    }
+
+    def render(midi_path, output_path, soundfont_name):
+        return _write_binary_file(Path(output_path), b"rendered")
+
+    def fail():
+        raise ValueError("provider failed")
+
+    # Gradio drops extra values with only a warning, so a miscount can go unseen.
+    generated = _run_saved_generation(monkeypatch, render)
+    failed = _run_saved_generation(monkeypatch, render, during_call=fail)
+    assert generated[-1][6] is failed[-1][6] is False
+    superseded = app.no_change(app.RUN_LOOP_OUTPUT_COUNT)
+    assert {len(values) for values in (*generated, *failed, superseded)} == {
+        wired["run_loop"]
+    }
+
+    gen_id = generated[-2][5]
+    loaded = list(app.select_history_item(gen_id))
+    unselected = list(app.select_history_item(None))
+    assert loaded[-1][3 + app.LOAD_GENERATION_ID_INDEX] == gen_id
+    assert {len(values) for values in (*loaded, *unselected)} == {
+        wired["select_history_item"]
+    }
+
+    assert len(app.stop_waiting()) == wired["stop_waiting"]
+    for selected in (None, gen_id):
+        deleted = app.delete_history_item(selected)
+        assert len(deleted) == wired["delete_history_item"]
+
+
 def test_history_load_callback_updates_all_parameter_controls_once():
     demo = app.create_demo(playback_status=(True, None))
     dependency = next(

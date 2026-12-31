@@ -2,10 +2,14 @@
 
 ## Client boundary
 
-The `conductor-main` command calls `conductor_main.app:main`. Keep Gradio
-layout, session state, prompt editing and callback adaptation in
-`src/conductor_main/app.py`. The Plotly piano roll lives in
-`src/conductor_main/visualization.py`.
+The `conductor-main` command calls `conductor_main.app:main`. The code is in
+`src/conductor_main/`. `app.py` imports the other two modules, never the reverse.
+
+| Module | What belongs there |
+| --- | --- |
+| `app.py` | Layout and event wiring, generation, History, playback, prompt editing, data paths and launch |
+| `generation_controls.py` | Key, provider, model, temperature and reasoning controls, including restoring them from a saved loop |
+| `visualization.py` | The Plotly piano roll |
 
 The client should be replaceable. Delegate generation to Conductor Core's
 `LoopGenerationEngine`. Core owns model metadata, provider routing, response
@@ -29,11 +33,17 @@ uv build
 ```
 
 The tests run without live provider requests or external audio tools.
-`tests/test_app.py` covers callbacks, `tests/test_visualization.py` covers
-the piano roll, `tests/test_package_boundary.py` checks imports and
+`tests/conftest.py` keeps every test away from your saved data and local Ollama
+models. `tests/test_app.py` covers `app.py` and the wired page,
+`tests/test_generation_controls.py` covers the form controls,
+`tests/test_visualization.py` covers the piano roll, `tests/test_package_boundary.py` checks imports and
 `tests/test_security.py` checks file access. One Windows check requires
 Python 3.13 or newer. To run it separately on Windows, use
 `uv run --locked --python 3.13 --extra dev pytest -q tests/test_security.py`.
+
+Patch a name in the module that uses it. For example, replacing
+`app.get_model_info` does not affect `generation_controls.py`, and the test
+gives no warning.
 
 ## Browser checks
 

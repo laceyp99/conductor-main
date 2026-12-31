@@ -9,7 +9,7 @@ description = "Gradio client for Conductor Core"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "conductor-core[providers] @ git+https://github.com/laceyp99/conductor-core.git@8c6ae0427f52c5accb4db1218e35d436efd78706",
+    "conductor-core[providers] @ git+https://github.com/laceyp99/conductor-core.git@e6d92ca9e5fbcd62410aca6c9c6929f3cfaf6c63",
     "gradio==6.20.0",
     "mido==1.3.3",
     "plotly==6.0.1",

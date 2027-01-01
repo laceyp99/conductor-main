@@ -19,6 +19,7 @@ from conductor_core import (
     GenerationRequest,
     LoopGenerationEngine,
     ProviderCredentials,
+    resolve_conductor_home,
 )
 from conductor_core.music import get_loop_prompt, get_model_info
 from conductor_core.playback import (
@@ -119,22 +120,13 @@ APP_CSS = """
 """
 
 
-def _resolve_conductor_home() -> Path:
-    """Resolve the shared root for mutable Conductor suite data."""
-    conductor_home = os.environ.get("CONDUCTOR_HOME")
-    if conductor_home:
-        return Path(conductor_home).expanduser()
-
-    return Path.home() / ".conductor"
-
-
 def _resolve_app_data_dir() -> Path:
     """Resolve the mutable data directory owned by this client."""
     app_data_dir = os.environ.get("CONDUCTOR_MAIN_DATA_DIR")
     if app_data_dir:
         return Path(app_data_dir).expanduser()
 
-    return _resolve_conductor_home() / CONDUCTOR_APP_DIRNAME
+    return resolve_conductor_home() / CONDUCTOR_APP_DIRNAME
 
 
 def _resolve_app_soundfont_dir() -> Path:

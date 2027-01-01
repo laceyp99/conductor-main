@@ -2918,8 +2918,8 @@ def test_main_serves_generations_in_place(launch_main):
     ("host", "password", "auth", "notice"),
     [
         ("127.0.0.1", "secret", None, None),
-        ("100.87.21.22", None, None, "Network access via Tailscale with no login"),
-        ("100.87.21.22", "secret", ("conductor", "secret"), "Login required"),
+        ("100.101.102.103", None, None, "Network access via Tailscale with no login"),
+        ("100.101.102.103", "secret", ("conductor", "secret"), "Login required"),
         ("192.168.1.50", "secret", ("conductor", "secret"), "Login required"),
         ("0.0.0.0", "secret", ("conductor", "secret"), "Login required"),
     ],
@@ -2946,7 +2946,7 @@ def test_main_enables_monitoring_on_request(launch_main):
     "argv",
     [
         ["--host", "192.0.2.10"],
-        ["--host", "100.87.21.22"],
+        ["--host", "100.101.102.103"],
         ["--host", "0.0.0.0", "--allow-network"],
         ["--host", "192.168.1.50", "--allow-network"],
         ["--host", "mybox.tailnet.ts.net", "--allow-network"],

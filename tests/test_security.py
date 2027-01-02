@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from conductor_main import app
+from conductor_main import app, generation_controls
 
 
 def test_gradio_meets_windows_path_traversal_security_floor():
@@ -22,7 +22,9 @@ def test_gradio_meets_windows_path_traversal_security_floor():
     reason="GHSA-39mp-8hj3-5c49 affects Windows on Python 3.13+",
 )
 def test_root_relative_static_path_cannot_read_windows_files(monkeypatch):
-    monkeypatch.setattr(app.ollama_api, "get_model_list", lambda request_timeout: [])
+    monkeypatch.setattr(
+        generation_controls.ollama_api, "get_model_list", lambda request_timeout: []
+    )
     monkeypatch.setattr(app, "load_history", list)
 
     demo = app.create_demo(playback_status=(False, "disabled for security test"))

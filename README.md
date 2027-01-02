@@ -3,7 +3,7 @@
 Describe a musical idea, choose a key and scale, and generate a four-bar MIDI
 loop in your browser.
 
-![Conductor Main showing a loop in the piano roll](app/conductor-main-screenshot.png)
+![Conductor Main showing a loop in the piano roll](docs/assets/conductor-main-screenshot.png)
 
 ## Features
 
